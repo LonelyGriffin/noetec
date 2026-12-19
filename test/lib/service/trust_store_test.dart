@@ -31,7 +31,9 @@ void main() {
 
   // Route every log record (including the store's private
   // `Logger('trust_store')` records, which propagate to the root) into
-  // [records] for the substitution-reporting assertions (spec §9).
+  // [records] for the substitution-reporting assertions (sync-security-v3 §9:
+  // verification failures MUST be reported with the affected source and
+  // reason).
   setUpAll(() {
     logSubscription = Logger.root.onRecord.listen(records.add);
   });
@@ -44,34 +46,43 @@ void main() {
     store = TrustStoreImpl(fs);
   });
 
-  group('TrustStoreImpl — first observation (TOFU pinning) —', () {
-    test('records an unseen key and persists it under .noetec/trusted_keys.json', () async {
+  group('TrustStoreImpl — first observation from sync (no TOFU) —', () {
+    test('an unseen sync key is not pinned, not trusted, and not persisted', () async {
       final decision = await store.observeKey(vaultRoot, deviceA, keyA);
 
-      expect(decision, isA<TrustPinned>());
-      expect((decision as TrustPinned).key, keyA);
-
-      final fileContent = fs.files[storePath];
-      expect(fileContent, isNotNull, reason: 'trusted_keys.json must be written under .noetec/');
-      expect(jsonDecode(fileContent!), {deviceA: keyA});
+      // Contract: sync-security-v3 §2 (shared-folder contents MUST NOT
+      // automatically establish or replace the trusted key; trust is
+      // established locally at vault creation or through a trusted invitation
+      // — never by first observation) and §3.2 (an invitation alone does not
+      // authorize sync participation).
+      expect(decision, isA<TrustUntrusted>());
+      expect(await store.pinnedKeys(vaultRoot), isEmpty, reason: 'a sync observation must not establish trusted state');
+      expect(fs.files.containsKey(storePath), isFalse, reason: 'a sync observation must not write the trust store');
     });
 
-    test('empty store: every first observation is trusted (spec §8.4)', () async {
-      expect(await store.observeKey(vaultRoot, deviceA, keyA), isA<TrustPinned>());
-      expect(await store.observeKey(vaultRoot, deviceB, keyB), isA<TrustPinned>());
-      expect(await store.observeKey(vaultRoot, userA, keyA), isA<TrustPinned>());
-    });
+    test('a first observation of the owner key from sync does not establish the trusted owner key', () async {
+      // Contract: sync-security-v3 §2 ("The owner key is established
+      // locally when a vault is created and through a trusted invitation when
+      // a user joins. Shared-folder contents MUST NOT automatically establish
+      // or replace it.") — first observation of an owner key from sync is not
+      // a trusted procedure.
+      await store.observeKey(vaultRoot, userA, keyA);
 
+      expect(await store.pinnedKeys(vaultRoot), isEmpty);
+      expect(fs.files.containsKey(storePath), isFalse);
+    });
+  });
+
+  group('TrustStoreImpl — store mechanics —', () {
     test('pinned keys survive a store reload (read-modify-write, not clobber)', () async {
-      await store.observeKey(vaultRoot, deviceA, keyA);
-      await store.observeKey(vaultRoot, deviceB, keyB);
+      await seedTrustedKeys(fs, vaultRoot, {deviceA: keyA, deviceB: keyB});
 
       final reloaded = TrustStoreImpl(fs);
       expect(await reloaded.pinnedKeys(vaultRoot), {deviceA: keyA, deviceB: keyB});
     });
 
     test('pinnedKeys returns an unmodifiable snapshot', () async {
-      await store.observeKey(vaultRoot, deviceA, keyA);
+      await seedTrustedKeys(fs, vaultRoot, {deviceA: keyA});
 
       final keys = await store.pinnedKeys(vaultRoot);
       expect(keys, {deviceA: keyA});
@@ -81,7 +92,7 @@ void main() {
 
   group('TrustStoreImpl — equal key (verify) —', () {
     test('observing the same key again verifies without rewriting the store', () async {
-      await store.observeKey(vaultRoot, deviceA, keyA);
+      await seedTrustedKeys(fs, vaultRoot, {deviceA: keyA});
       final firstWrite = fs.files[storePath];
 
       final decision = await store.observeKey(vaultRoot, deviceA, keyA);
@@ -92,15 +103,21 @@ void main() {
     });
 
     test('device and user ids share one key namespace per file', () async {
-      await store.observeKey(vaultRoot, deviceA, keyA);
+      await seedTrustedKeys(fs, vaultRoot, {deviceA: keyA, userA: keyAAlt});
+
       expect(await store.observeKey(vaultRoot, deviceA, keyA), isA<TrustVerified>());
-      expect(await store.observeKey(vaultRoot, userA, keyA), isA<TrustPinned>());
+      expect(await store.observeKey(vaultRoot, userA, keyAAlt), isA<TrustVerified>());
+      // One map keyed by identifier: userA's entry does not interfere with
+      // deviceA's stored key.
+      final decision = await store.observeKey(vaultRoot, deviceA, keyAAlt);
+      expect(decision, isA<TrustSubstituted>());
+      expect((decision as TrustSubstituted).storedKey, keyA);
     });
   });
 
-  group('TrustStoreImpl — key substitution (spec §5.2 rule 3) —', () {
+  group('TrustStoreImpl — key substitution (sync-security-v3 §2 — a locally trusted key is not replaced by sync) —', () {
     test('a different key is rejected, both keys are logged, and the stored key stays authoritative', () async {
-      await store.observeKey(vaultRoot, deviceA, keyA);
+      await seedTrustedKeys(fs, vaultRoot, {deviceA: keyA});
 
       final decision = await store.observeKey(vaultRoot, deviceA, keyAAlt);
 
@@ -113,13 +130,13 @@ void main() {
       // applied until the user confirms.
       expect(jsonDecode(fs.files[storePath]!), {deviceA: keyA});
 
-      // Both keys are reported to the user via package:logging (spec §9).
+      // Both keys are reported to the user via package:logging (sync-security-v3 §9).
       final mismatchRecords = records.where((r) => r.level == Level.WARNING && r.message.contains(keyA) && r.message.contains(keyAAlt)).toList();
       expect(mismatchRecords, isNotEmpty, reason: 'key substitution must be logged with both keys');
     });
 
     test('repeat substitution observations stay rejected while the stored key is unchanged', () async {
-      await store.observeKey(vaultRoot, deviceA, keyA);
+      await seedTrustedKeys(fs, vaultRoot, {deviceA: keyA});
       await store.observeKey(vaultRoot, deviceA, keyAAlt);
 
       expect(await store.observeKey(vaultRoot, deviceA, keyAAlt), isA<TrustSubstituted>());
@@ -127,14 +144,14 @@ void main() {
     });
 
     test('observing the original key after a substitution verifies normally', () async {
-      await store.observeKey(vaultRoot, deviceA, keyA);
+      await seedTrustedKeys(fs, vaultRoot, {deviceA: keyA});
       await store.observeKey(vaultRoot, deviceA, keyAAlt);
 
       expect(await store.observeKey(vaultRoot, deviceA, keyA), isA<TrustVerified>());
     });
 
     test('confirmKey adopts the new key, persists it, and subsequent observation verifies', () async {
-      await store.observeKey(vaultRoot, deviceA, keyA);
+      await seedTrustedKeys(fs, vaultRoot, {deviceA: keyA});
       await store.observeKey(vaultRoot, deviceA, keyAAlt);
 
       await store.confirmKey(vaultRoot, deviceA, keyAAlt);
@@ -151,15 +168,19 @@ void main() {
   });
 
   group('TrustStoreImpl — file location and format —', () {
-    test('the store file is created under .noetec/, never under .sync/', () async {
-      await store.observeKey(vaultRoot, deviceA, keyA);
+    test('a production store write lands under .noetec/, never under .sync/', () async {
+      // Production write path: locally trusted key, observed substitution,
+      // user-confirmed adoption (confirmKey persists the store).
+      await seedTrustedKeys(fs, vaultRoot, {deviceA: keyA});
+      await store.observeKey(vaultRoot, deviceA, keyAAlt);
+      await store.confirmKey(vaultRoot, deviceA, keyAAlt);
 
       expect(fs.files.keys, contains(storePath));
       expect(fs.files.keys.where((path) => p.split(path).contains('.sync')), isEmpty);
     });
 
     test('the store is per-vault: a second vault starts empty', () async {
-      await store.observeKey(vaultRoot, deviceA, keyA);
+      await seedTrustedKeys(fs, vaultRoot, {deviceA: keyA});
 
       expect(await store.pinnedKeys('/other-vault'), isEmpty);
     });
@@ -183,14 +204,25 @@ void main() {
     });
   });
 
-  group('TrustStoreImpl — reset (spec §5.3) —', () {
-    test('reset removes the store and re-arms first-observation trust', () async {
-      await store.observeKey(vaultRoot, deviceA, keyA);
+  group('TrustStoreImpl — reset (local trusted state) —', () {
+    test('reset removes the store', () async {
+      await seedTrustedKeys(fs, vaultRoot, {deviceA: keyA});
 
       await store.reset(vaultRoot);
 
       expect(fs.files.containsKey(storePath), isFalse);
-      expect(await store.observeKey(vaultRoot, deviceA, keyA), isA<TrustPinned>());
+    });
+
+    test('after reset a sync observation still does not establish trust (no TOFU re-arm)', () async {
+      await seedTrustedKeys(fs, vaultRoot, {deviceA: keyA});
+      await store.reset(vaultRoot);
+
+      // Contract: sync-security-v3 §2 (shared-folder contents MUST NOT
+      // automatically establish or replace the trusted key — reset does not
+      // re-arm first-observation trust).
+      expect(await store.observeKey(vaultRoot, deviceA, keyA), isA<TrustUntrusted>());
+      expect(await store.pinnedKeys(vaultRoot), isEmpty);
+      expect(fs.files.containsKey(storePath), isFalse);
     });
 
     test('reset is a no-op for a vault without a store file', () async {
@@ -199,13 +231,50 @@ void main() {
     });
   });
 
+  group('TrustStoreImpl — establishKey (trusted invitation binding, sync-security-v3 §2/§3.2 step 2) —', () {
+    test('pins a key that was not pinned and persists it outside .sync', () async {
+      await store.establishKey(vaultRoot, userA, keyA);
+
+      expect(await store.pinnedKeys(vaultRoot), {userA: keyA});
+      expect(fs.files.containsKey(storePath), isTrue);
+      expect(p.dirname(storePath), p.join(vaultRoot, '.noetec'), reason: 'trusted state is local, never synced');
+
+      // The pinned key now verifies normally.
+      expect(await store.observeKey(vaultRoot, userA, keyA), isA<TrustVerified>());
+    });
+
+    test('is idempotent for the same key', () async {
+      await store.establishKey(vaultRoot, userA, keyA);
+      await store.establishKey(vaultRoot, userA, keyA);
+
+      expect(await store.pinnedKeys(vaultRoot), {userA: keyA});
+    });
+
+    test('refuses to replace a pinned key (substitution requires an explicit confirm)', () async {
+      await store.establishKey(vaultRoot, userA, keyA);
+
+      // §5.2 rule 3: the stored key stays authoritative.
+      await expectLater(store.establishKey(vaultRoot, userA, keyAAlt), throwsStateError);
+      expect(await store.pinnedKeys(vaultRoot), {userA: keyA});
+
+      // An explicit user confirmation adopts the new key.
+      await store.confirmKey(vaultRoot, userA, keyAAlt);
+      expect(await store.pinnedKeys(vaultRoot), {userA: keyAAlt});
+    });
+
+    test('different identifiers pin independently', () async {
+      await store.establishKey(vaultRoot, userA, keyA);
+      await store.establishKey(vaultRoot, deviceA, keyB);
+
+      expect(await store.pinnedKeys(vaultRoot), {userA: keyA, deviceA: keyB});
+    });
+  });
+
   group('TrustStoreImpl — concurrent observations (per-vault lock) —', () {
-    test('concurrent first observations on one vault do not lose a pin', () async {
+    test('concurrent first observations on one vault do not establish trust and do not race', () async {
       // A file system that yields to the event loop inside readFile/writeFile,
-      // so the three read-modify-write cycles interleave. A broken per-vault
-      // lock (head registered *after* awaiting the predecessor) lets two
-      // observers read the same store and the later write clobbers the
-      // earlier pin.
+      // so the read-modify-write cycles interleave. Whatever the decisions, no
+      // sync observation may pin a key or write the store.
       final concurrentFs = _YieldingFileSystemService();
       final concurrentStore = TrustStoreImpl(concurrentFs);
 
@@ -215,14 +284,22 @@ void main() {
         concurrentStore.observeKey(vaultRoot, userA, keyAAlt),
       ]);
 
-      // Every one of these is a first sighting, so each reports TrustPinned.
-      expect(decisions, everyElement(isA<TrustPinned>()));
-
-      // The discriminating check: none of the three pins may be lost to the
-      // read-modify-write race.
-      expect(await concurrentStore.pinnedKeys(vaultRoot), {deviceA: keyA, deviceB: keyB, userA: keyAAlt});
+      // Contract: sync-security-v3 §2 — concurrent first observations
+      // from sync establish nothing (no TOFU pinning, no store write).
+      expect(decisions, everyElement(isA<TrustUntrusted>()));
+      expect(await concurrentStore.pinnedKeys(vaultRoot), isEmpty);
+      expect(concurrentFs.files, isEmpty);
     });
   });
+}
+
+/// Seeds `.noetec/trusted_keys.json` with already-locally-trusted [entries],
+/// written directly in the store's existing on-disk format. Models a key
+/// established through a local trusted procedure (vault creation or a trusted
+/// invitation — sync-security-v3 §2), WITHOUT a TOFU first observation.
+/// Test-only fixture; not a production API.
+Future<void> seedTrustedKeys(FakeFileSystemService fs, String vaultRootPath, Map<String, String> entries) async {
+  fs.files[p.join(vaultRootPath, '.noetec', 'trusted_keys.json')] = jsonEncode(entries);
 }
 
 /// An in-memory [IFileSystemService] that yields a macro-task inside
@@ -258,6 +335,13 @@ class _YieldingFileSystemService implements IFileSystemService {
 
   @override
   Future<void> deleteFile(String path) async => files.remove(path);
+
+  @override
+  Future<void> deleteDirectory(String path) async {
+    dirs.remove(path);
+    dirs.removeWhere((dir) => dir.startsWith('$path/') || dir.startsWith(r'$path\'));
+    files.removeWhere((key, _) => key.startsWith('$path/') || key.startsWith(r'$path\'));
+  }
 
   @override
   Future<bool> directoryExists(String path) async => dirs.contains(path);

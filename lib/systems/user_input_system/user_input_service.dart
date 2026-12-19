@@ -52,8 +52,6 @@ class UserInputService {
 
   void handleDragEnd(String pageId) => _pointer.handleDragEnd(pageId);
 
-  void swapSelectionAnchors() => _pointer.swapSelectionAnchors();
-
   void handleKeyEvent(String pageId, KeyDownEvent event) => _keyboard.handleKeyEvent(pageId, event);
 
   void handleKeyRepeat(String pageId, KeyRepeatEvent event) => _keyboard.handleKeyRepeat(pageId, event);

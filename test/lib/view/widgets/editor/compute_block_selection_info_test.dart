@@ -18,10 +18,31 @@ void main() {
 
     List<String> flatIds() => [blockA, blockB, blockC];
 
-    test('returns BlockNotSelected for NoSelectionEntity', () {
-      final result = computeBlockSelectionInfo(blockId: blockA, state: const NoSelectionEntity(), flatBlockIds: flatIds, selectedBlockIds: {});
+    test('returns BlockNotSelected when the block is not covered by the selection', () {
+      // No selection at all.
+      expect(computeBlockSelectionInfo(blockId: blockA, state: const NoSelectionEntity(), flatBlockIds: flatIds, selectedBlockIds: {}), isA<BlockNotSelected>());
 
-      expect(result, isA<BlockNotSelected>());
+      // A cursor anchored in a different block.
+      expect(
+        computeBlockSelectionInfo(
+          blockId: blockA,
+          state: SingleCursorSelectionEntity(cursorPos: cursor(blockB)),
+          flatBlockIds: flatIds,
+          selectedBlockIds: {},
+        ),
+        isA<BlockNotSelected>(),
+      );
+
+      // A range selection that spans other blocks entirely.
+      expect(
+        computeBlockSelectionInfo(
+          blockId: blockC,
+          state: RangeSelectionEntity(anchor: cursor(blockA, off: 3), extent: cursor(blockB, off: 5)),
+          flatBlockIds: flatIds,
+          selectedBlockIds: {},
+        ),
+        isA<BlockNotSelected>(),
+      );
     });
 
     test('returns BlockWithCursor when cursor is in the block', () {
@@ -35,17 +56,6 @@ void main() {
 
       expect(result, isA<BlockWithCursor>());
       expect((result as BlockWithCursor).cursorPos, pos);
-    });
-
-    test('returns BlockNotSelected when cursor is in different block', () {
-      final result = computeBlockSelectionInfo(
-        blockId: blockA,
-        state: SingleCursorSelectionEntity(cursorPos: cursor(blockB)),
-        flatBlockIds: flatIds,
-        selectedBlockIds: {},
-      );
-
-      expect(result, isA<BlockNotSelected>());
     });
 
     test('returns BlockWithRange for intra-block range selection', () {
@@ -72,19 +82,6 @@ void main() {
       );
 
       expect(result, isA<BlockFullySelected>());
-    });
-
-    test('returns BlockNotSelected for block outside selection range', () {
-      final anchor = cursor(blockA, off: 3);
-      final extent = cursor(blockB, off: 5);
-      final result = computeBlockSelectionInfo(
-        blockId: blockC,
-        state: RangeSelectionEntity(anchor: anchor, extent: extent),
-        flatBlockIds: flatIds,
-        selectedBlockIds: {},
-      );
-
-      expect(result, isA<BlockNotSelected>());
     });
   });
 }

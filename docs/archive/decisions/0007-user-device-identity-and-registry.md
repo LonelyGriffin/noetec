@@ -3,7 +3,7 @@
 > **Archived.** Separate device keys and certificates are not part of the current
 > model. Current identity is defined by
 > [ADR-0010](../../decisions/0010-vault-scoped-user-keys-and-device-registry.md)
-> and [the sync security contract](../../contracts/sync-security-v2.md).
+> and [the archived sync security v2 contract](../contracts/sync-security-v2.md).
 
 ## Context
 

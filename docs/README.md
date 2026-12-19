@@ -6,10 +6,12 @@
 | Technical contracts | Persistent formats, protocols, and compatibility rules | [contracts/](contracts/README.md) |
 | Architecture decisions | Current choices, rationale, and tradeoffs | [decisions/](decisions/README.md) |
 | Product direction | Product goals and future capabilities | [product/vision.md](product/vision.md), [roadmap](product/ROADMAP.md) |
+| Manual verification | Reproducible smoke, acceptance, and regression scenarios | [manual-testing/](manual-testing/README.md) |
 
-[architecture.md](architecture.md) maps the current code; it is not a substitute
-for a behavior specification or technical contract.
-[release-process.md](release-process.md) describes the release workflow.
+[architecture.md](architecture.md) maps the current code and links to the
+implemented storage model; it is not a substitute for a behavior specification or
+technical contract. [release-process.md](release-process.md) describes the release
+workflow.
 
 Accepted requirements take precedence over code within their stated scope.
 Draft proposals, examples, temporary notes, and product plans do not become
@@ -17,9 +19,16 @@ accepted requirements merely by being placed in `docs/`. Report conflicts and
 resolve them explicitly; do not silently rewrite a contract to match code.
 Implementation coverage is separate from document approval.
 
-No separate planning or technical-guide layer is introduced here.
+No separate planning or technical-guide layer is introduced here. Storage
+rollouts are explicit planning exceptions: the completed block-centric JSON and
+sync redesign is recorded in [STORAGE_REDESIGN_PLAN.md](../STORAGE_REDESIGN_PLAN.md),
+and the journal-only modular-monolith transition is in
+[JOURNAL_ONLY_ENGINE_PLAN.md](../JOURNAL_ONLY_ENGINE_PLAN.md). Both are
+non-normative implementation guidance, not replacements for ADR, contracts, or
+specifications.
+
 Superseded, rejected, and historical documents are moved to
-[archive/](archive/README.md); they are not current requirements.
+[archive/](archive/README.md); they are not current target requirements.
 
 ## Community
 

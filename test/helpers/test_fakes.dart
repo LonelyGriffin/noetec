@@ -4,15 +4,25 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:noetec/entity/device/device_identity.dart';
 import 'package:noetec/entity/vault.dart';
 import 'package:noetec/service/device_service.dart';
 import 'package:noetec/service/file_system_service.dart';
 import 'package:noetec/service/id_service.dart';
-import 'package:noetec/service/secure_key_store.dart';
 import 'package:noetec/systems/vault/vault_repository.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
+
+import 'in_memory_secure_key_store.dart';
+import 'security_fixtures.dart' show canonicalUuid;
+
+export 'in_memory_secure_key_store.dart' show InMemorySecureKeyStore;
+
+/// Backwards-compatible name for [InMemorySecureKeyStore]: the single
+/// in-memory [ISecureKeyStore] fake (production slot layout, fault
+/// injection) used by the device-, user-, onboarding-, and sync tests.
+typedef FakeSecureKeyStore = InMemorySecureKeyStore;
 
 class FakeIdService implements IIdService {
   int _counter = 0;
@@ -26,14 +36,32 @@ class FakeFileSystemService implements IFileSystemService {
 
   @override
   Future<bool> fileExists(String path) async => files.containsKey(path);
+
   @override
-  Future<String> readFile(String path) async => files[path] ?? '';
+  Future<String> readFile(String path) async {
+    // Production semantics (File.readAsString, FileSystemServiceImpl): a
+    // missing file THROWS FileSystemException — it does not read as empty.
+    // Callers that tolerate absence check fileExists first; tests must do the same.
+    final content = files[path];
+    if (content == null) {
+      throw FileSystemException('Cannot read missing file', path);
+    }
+    return content;
+  }
+
   @override
   Future<void> writeFile(String path, String content) async => files[path] = content;
   @override
   Future<void> appendToFile(String path, String content) async => files[path] = (files[path] ?? '') + content;
   @override
   Future<void> deleteFile(String path) async => files.remove(path);
+  @override
+  Future<void> deleteDirectory(String path) async {
+    dirs.remove(path);
+    dirs.removeWhere((dir) => dir.startsWith('$path/') || dir.startsWith(r'$path\'));
+    files.removeWhere((key, _) => key.startsWith('$path/') || key.startsWith(r'$path\'));
+  }
+
   @override
   Future<bool> directoryExists(String path) async => dirs.contains(path);
   @override
@@ -43,7 +71,29 @@ class FakeFileSystemService implements IFileSystemService {
   @override
   Future<List<FileEntry>> listDirectory(String path) async => [];
   @override
-  Future<void> renameFileOrDirectory(String oldPath, String newPath) async {}
+  Future<void> renameFileOrDirectory(String oldPath, String newPath) async {
+    if (files.remove(oldPath) case final content?) {
+      files[newPath] = content;
+      return;
+    }
+    if (dirs.remove(oldPath)) {
+      dirs.add(newPath);
+      final prefix = '$oldPath/';
+      for (final dir in dirs.toList()) {
+        if (dir.startsWith(prefix)) {
+          dirs.remove(dir);
+          dirs.add(newPath + dir.substring(oldPath.length));
+        }
+      }
+      for (final key in files.keys.toList()) {
+        if (key.startsWith(prefix)) {
+          final content = files.remove(key)!;
+          files[newPath + key.substring(oldPath.length)] = content;
+        }
+      }
+    }
+  }
+
   @override
   Stream<FileEntry> watchDirectory(String path, {Duration pollInterval = const Duration(seconds: 5)}) => const Stream.empty();
 }
@@ -69,7 +119,13 @@ class FakeDeviceService implements IDeviceService {
 
   @override
   Future<DeviceIdentity> ensureDevice(String vaultRootPath, String vaultId) async {
-    _device ??= DeviceIdentity(uuid: 'test-device-uuid', name: 'Test Device', createdAt: DateTime.now(), lastHlc: null, publicKey: 'test-public-key');
+    _device ??= DeviceIdentity(uuid: 'test-device-uuid', name: 'Test Device', createdAt: DateTime.now(), lastHlc: null);
+    return _device!;
+  }
+
+  @override
+  Future<DeviceIdentity> resetDeviceIdentity(String vaultRootPath, String newUuid, String name) async {
+    _device = DeviceIdentity(uuid: newUuid, name: name, createdAt: DateTime.now(), lastHlc: null);
     return _device!;
   }
 
@@ -92,49 +148,36 @@ class FakeDeviceService implements IDeviceService {
   void clear() => _device = null;
 }
 
-VaultSystem createTestVaultSystem({IFileSystemService? fileSystem, IVaultRepository? repository, IIdService? idService, IDeviceService? deviceService}) {
-  return VaultSystem(fileSystem ?? FakeFileSystemService(), repository ?? FakeVaultRepository(), idService ?? FakeIdService(), deviceService ?? FakeDeviceService());
+/// Creates a [VaultSystem] with fake defaults. [onVaultCreated] defaults to
+/// an explicit no-op: the owner bootstrap is mandatory in production, and
+/// tests opt into it (or into a failing bootstrap) explicitly.
+VaultSystem createTestVaultSystem({
+  IFileSystemService? fileSystem,
+  IVaultRepository? repository,
+  IIdService? idService,
+  IDeviceService? deviceService,
+  Future<void> Function(VaultEntity vault)? onVaultCreated,
+}) {
+  return VaultSystem(
+    fileSystem ?? FakeFileSystemService(),
+    repository ?? FakeVaultRepository(),
+    idService ?? FakeIdService(),
+    deviceService ?? FakeDeviceService(),
+    onVaultCreated: onVaultCreated ?? (_) async {},
+  );
 }
 
-/// In-memory [ISecureKeyStore] shared by the device- and user-service unit
-/// tests (replaces the per-file copies that previously drifted apart).
-class FakeSecureKeyStore implements ISecureKeyStore {
-  final Map<String, String> _store = {};
+/// Deterministic [IIdService] emitting canonical lowercase UUIDs, for tests
+/// that build wire fields or file names requiring the contract's UUID form
+/// (contract §4.1).
+///
+/// [FakeIdService] keeps returning `test-id-N`; use this one where a UUID is
+/// required.
+class FakeUuidIdService implements IIdService {
+  FakeUuidIdService({int start = 0}) : _next = start;
 
-  String _key(String prefix, String vaultId) => '$prefix.$vaultId';
-
-  @override
-  Future<void> storeDevicePrivateKey(String vaultId, String devicePrivateKeyBase64) async {
-    _store[_key('device', vaultId)] = devicePrivateKeyBase64;
-  }
-
-  @override
-  Future<String?> readDevicePrivateKey(String vaultId) async => _store[_key('device', vaultId)];
+  int _next;
 
   @override
-  Future<bool> hasDevicePrivateKey(String vaultId) async => _store.containsKey(_key('device', vaultId));
-
-  @override
-  Future<void> deleteDevicePrivateKey(String vaultId) async {
-    _store.remove(_key('device', vaultId));
-  }
-
-  @override
-  Future<void> storeIdentitySeed(String vaultId, String seedBase64Url) async {
-    _store[_key('seed', vaultId)] = seedBase64Url;
-  }
-
-  @override
-  Future<String?> readIdentitySeed(String vaultId) async => _store[_key('seed', vaultId)];
-
-  @override
-  Future<bool> hasIdentitySeed(String vaultId) async => _store.containsKey(_key('seed', vaultId));
-
-  @override
-  Future<void> storeIdentityPrivateKey(String vaultId, String identityPrivateKeyBase64Url) async {
-    _store[_key('private', vaultId)] = identityPrivateKeyBase64Url;
-  }
-
-  @override
-  Future<String?> readIdentityPrivateKey(String vaultId) async => _store[_key('private', vaultId)];
+  String generateId() => canonicalUuid(_next++);
 }

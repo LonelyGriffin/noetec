@@ -15,9 +15,7 @@ import 'package:noetec/view/widgets/icon_rail.dart';
 enum RailPanel { journal, pages, bookmarks, settings }
 
 class AppShell extends StatelessWidget {
-  const AppShell({super.key, required this.child});
-
-  final Widget child;
+  const AppShell({super.key});
 
   static const double _breakpoint = 720;
 
@@ -42,15 +40,9 @@ class _DesktopShell extends StatefulWidget {
 
 class _DesktopShellState extends State<_DesktopShell> {
   RailPanel _activePanel = RailPanel.pages;
-  bool _isContentPanelCollapsed = false;
 
   void _selectPanel(RailPanel panel) {
     setState(() => _activePanel = panel);
-  }
-
-  // ignore: unused_element
-  void _toggleCollapsed() {
-    setState(() => _isContentPanelCollapsed = !_isContentPanelCollapsed);
   }
 
   @override
@@ -61,8 +53,8 @@ class _DesktopShellState extends State<_DesktopShell> {
           children: [
             IconRail(activePanel: _activePanel, onSelectPanel: _selectPanel),
             const VerticalDivider(thickness: 1, width: 1),
-            ContentPanel(activePanel: _activePanel, isCollapsed: _isContentPanelCollapsed),
-            if (!_isContentPanelCollapsed) const VerticalDivider(thickness: 1, width: 1),
+            ContentPanel(activePanel: _activePanel),
+            const VerticalDivider(thickness: 1, width: 1),
             const Expanded(child: EditorArea()),
           ],
         ),

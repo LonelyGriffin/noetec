@@ -3,27 +3,23 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
+// The pages panel facade over the block-centric JSON v4 projections
+// (STORAGE_REDESIGN_PLAN.md этап 7). The tree lists ONLY strict page v4
+// projections (`<safeTitle>.<pageId>.noetec.json`); the title is display
+// metadata parsed from the file name, the page ID is the identity. Page
+// creation and rename are journal transactions through the storage runtime —
+// this service never writes authoritative content itself.
+
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:listen_it/listen_it.dart';
-import 'package:noetec/service/document_paths.dart';
 import 'package:noetec/service/file_system_service.dart';
-import 'package:noetec/service/page_file_name_sanitizer.dart';
-import 'package:noetec/systems/page_system/page_frontmatter_codec.dart';
+import 'package:noetec/service/page_v4_file_name.dart';
 import 'package:noetec/systems/page_system/page_system.dart';
+import 'package:noetec/systems/sync_v3_system/sync_v3_system.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
 import 'package:path/path.dart' as p;
-import 'package:uuid/uuid.dart';
-
-class PageNameConflictException implements Exception {
-  final String fileName;
-
-  const PageNameConflictException(this.fileName);
-
-  @override
-  String toString() => 'PageNameConflictException: page "$fileName" already exists';
-}
 
 sealed class PageFileNode {
   const PageFileNode();
@@ -49,21 +45,28 @@ final class PageFileItem extends PageFileNode {
 }
 
 class VaultFileService {
-  VaultFileService(this._fileSystem, this._vaultSystem, this._pageSystem) {
+  VaultFileService(this._fileSystem, this._vaultSystem, this._pageSystem, this._sync) {
     _vaultSystem.currentVault.addListener(_onVaultChanged);
     _pageSystem.activePageId.addListener(_onActivePageChanged);
+    _sync.projectionsVersion.addListener(_onProjectionsChanged);
   }
 
   final IFileSystemService _fileSystem;
   final VaultSystem _vaultSystem;
   final PageSystem _pageSystem;
+  final SyncV3System _sync;
   final fileTree = ListNotifier<PageFileNode>();
   final selectedPagePath = ValueNotifier<String?>(null);
 
-  static const _uuid = Uuid();
-
   void _onActivePageChanged() {
     selectedPagePath.value = null;
+  }
+
+  void _onProjectionsChanged() {
+    final vault = _vaultSystem.currentVault.value;
+    if (vault != null) {
+      unawaited(scanFileTree(vault.rootPath));
+    }
   }
 
   void _onVaultChanged() {
@@ -97,17 +100,10 @@ class VaultFileService {
       if (entry.isDirectory) {
         final subChildren = await _scanDirectory(entry.path, rootPath);
         children.add(PageFileFolder(name: entry.name, children: subChildren));
-      } else if (entry.name.endsWith('.md')) {
-        final relativePath = relativeDocumentPath(entry.path, from: rootPath);
-        String pageId = '';
-        try {
-          final raw = await _fileSystem.readFile(entry.path);
-          final parsed = PageFrontmatterCodec.parse(raw);
-          pageId = parsed.frontmatter.id;
-        } catch (_) {
-          pageId = _uuid.v4();
-        }
-        children.add(PageFileItem(name: entry.name, relativePath: relativePath, pageId: pageId, modified: entry.lastModified));
+      } else {
+        final parsed = PageV4FileName.parse(entry.name);
+        if (parsed == null) continue;
+        children.add(PageFileItem(name: parsed.title, relativePath: p.posix.join('pages', entry.name), pageId: parsed.pageId, modified: entry.lastModified));
       }
     }
 
@@ -120,63 +116,33 @@ class VaultFileService {
     return children;
   }
 
-  Future<String> createPage(String vaultRootPath) async {
-    final pagesDir = p.join(vaultRootPath, 'pages');
-    final name = await _generateUniquePageName(pagesDir);
-    final filePath = p.join(pagesDir, name);
-
-    final blockId = _uuid.v4();
-    final content = '::: {#$blockId}\n\n:::\n';
-    final hash = PageFrontmatterCodec.computeContentHash(content);
-    final frontmatter = PageFrontmatter(id: _uuid.v4(), contentHash: 'sha256:$hash', modified: DateTime.now().toUtc());
-    final fileContent = PageFrontmatterCodec.encode(frontmatter, content);
-    await _fileSystem.writeFile(filePath, fileContent);
-
+  /// Creates a new page through the journal (signed transaction) and returns
+  /// its canonical document path.
+  Future<String> createPage(String vaultRootPath, {String? title}) async {
+    final created = await _sync.createPage(title: title);
     await scanFileTree(vaultRootPath);
-
-    final relativePath = relativeDocumentPath(filePath, from: vaultRootPath);
-    return relativePath;
+    return created.relativePath;
   }
 
-  Future<String> renamePage(String vaultRootPath, String oldRelativePath, String newFileName) async {
-    var finalName = PageFileNameSanitizer.sanitize(newFileName);
-    if (!finalName.endsWith('.md')) {
-      finalName = '$finalName.md';
+  /// Renames a page: the title is a versioned root-block property committed
+  /// as its own transaction; the projection file follows the canonical name.
+  Future<String> renamePage(String vaultRootPath, String oldRelativePath, String newTitle) async {
+    // Canonical document paths are slash-separated on every platform;
+    // package:path handles both separators at the filesystem boundary.
+    final parsed = PageV4FileName.parse(p.basename(oldRelativePath));
+    if (parsed == null) {
+      throw FormatException('not a page v4 projection: $oldRelativePath');
     }
+    final finalName = newTitle.trim();
+    if (finalName.isEmpty) return oldRelativePath;
 
-    final oldFileName = p.posix.basename(oldRelativePath);
-    if (finalName == oldFileName) return oldRelativePath;
-
-    final oldAbsolutePath = p.normalize(resolveDocumentPath(vaultRootPath, oldRelativePath));
-    final newAbsolutePath = p.normalize(p.join(p.dirname(oldAbsolutePath), finalName));
-
-    if (await _fileSystem.fileExists(newAbsolutePath)) {
-      throw PageNameConflictException(finalName);
-    }
-
-    await _fileSystem.renameFileOrDirectory(oldAbsolutePath, newAbsolutePath);
+    final newPath = await _sync.renamePage(parsed.pageId, finalName);
     await scanFileTree(vaultRootPath);
-
-    final newRelativePath = relativeDocumentPath(newAbsolutePath, from: vaultRootPath);
-    return newRelativePath;
-  }
-
-  Future<String> _generateUniquePageName(String pagesDir) async {
-    const baseName = 'untitled.md';
-    if (!await _fileSystem.fileExists(p.join(pagesDir, baseName))) {
-      return baseName;
-    }
-    var counter = 1;
-    while (true) {
-      final candidate = 'untitled-$counter.md';
-      if (!await _fileSystem.fileExists(p.join(pagesDir, candidate))) {
-        return candidate;
-      }
-      counter++;
-    }
+    return newPath;
   }
 
   void dispose() {
+    _sync.projectionsVersion.removeListener(_onProjectionsChanged);
     _vaultSystem.currentVault.removeListener(_onVaultChanged);
     _pageSystem.activePageId.removeListener(_onActivePageChanged);
     selectedPagePath.dispose();

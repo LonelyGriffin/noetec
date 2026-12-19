@@ -34,14 +34,28 @@ class PageEditingSubsystem {
         _applyDeleteBack(page, block, flatOffset);
       case DeleteTextForwardAction(:final flatOffset):
         _applyDeleteForward(page, block, flatOffset);
-      case BlockSplitAction(:final splitOffset):
-        _applySplit(page, block, splitOffset);
+      case BlockSplitAction(:final splitOffset, :final newBlockId):
+        _applySplit(page, block, splitOffset, newBlockId: newBlockId);
       case ReplaceTextAction(:final flatStart, :final flatEnd, :final replacement):
         _applyReplace(block, flatStart, flatEnd, replacement);
       case PasteTextAction(:final flatOffset, :final clipboardContent):
         _applyInsertText(block, flatOffset, clipboardContent);
-      case DeleteSelectionAction():
-        break;
+      case DeleteSelectionAction(:final anchor, :final extent):
+        if (anchor != null && extent != null) {
+          final (first, last) = orderedCursors(page, anchor, extent);
+          if (first != null && last != null) {
+            if (first.blockId == last.blockId) {
+              _deleteSelectionSingleBlock(page, first, last);
+            } else {
+              _deleteSelectionMultiBlock(page, first, last);
+            }
+          }
+        } else {
+          final selection = page.selection.value;
+          if (selection is RangeSelectionEntity) {
+            _deleteSelectionRange(page, selection);
+          }
+        }
     }
   }
 
@@ -83,6 +97,9 @@ class PageEditingSubsystem {
 
     if (flatOffset <= 0) {
       _mergeWithPreviousBlock(page, block);
+      // The merge is part of the operation: record it so recovery can replay
+      // the complete result instead of silently losing the block join.
+      _dispatcher.dispatch(DeleteTextBackAction(blockId: cursor.blockId, flatOffset: flatOffset));
       return;
     }
 
@@ -112,6 +129,8 @@ class PageEditingSubsystem {
     final totalLength = block.computeAllSegmentsText().length;
     if (flatOffset >= totalLength) {
       _mergeWithNextBlock(page, block);
+      // Record the merge so recovery replays the complete operation.
+      _dispatcher.dispatch(DeleteTextForwardAction(blockId: cursor.blockId, flatOffset: flatOffset));
       return;
     }
 
@@ -137,11 +156,12 @@ class PageEditingSubsystem {
     final block = page.getBlockById(cursor.blockId);
     if (block is! TextBlockEntity) return;
 
-    final newBlock = _applySplit(page, block, splitOffset);
+    final newBlockId = _idService.generateId();
+    final newBlock = _applySplit(page, block, splitOffset, newBlockId: newBlockId);
 
     page.selection.value = SingleCursorSelectionEntity(cursorPos: CursorPositionInTextBlock(blockId: newBlock.id, segmentIndex: 0, offset: 0));
 
-    _dispatcher.dispatch(BlockSplitAction(blockId: cursor.blockId, splitOffset: splitOffset));
+    _dispatcher.dispatch(BlockSplitAction(blockId: cursor.blockId, splitOffset: splitOffset, newBlockId: newBlockId));
   }
 
   void replaceText(int flatStart, int flatEnd, String replacement) {
@@ -172,22 +192,30 @@ class PageEditingSubsystem {
     final selection = page.selection.value;
     if (selection is! RangeSelectionEntity) return;
 
+    final range = _deleteSelectionRange(page, selection);
+    if (range == null) return;
+
+    // Capture the deleted range in the action: after a reload there is no UI
+    // selection, so replay must not depend on it.
+    _dispatcher.dispatch(DeleteSelectionAction(blockId: range.first.blockId, anchor: range.first, extent: range.last));
+  }
+
+  ({CursorPositionInTextBlock first, CursorPositionInTextBlock last})? _deleteSelectionRange(PageEntity page, RangeSelectionEntity selection) {
     final anchor = selection.anchor;
     final extent = selection.extent;
     if (anchor is! CursorPositionInTextBlock || extent is! CursorPositionInTextBlock) {
-      return;
+      return null;
     }
 
     final (first, last) = orderedCursors(page, anchor, extent);
-    if (first == null || last == null) return;
+    if (first == null || last == null) return null;
 
     if (first.blockId == last.blockId) {
       _deleteSelectionSingleBlock(page, first, last);
     } else {
       _deleteSelectionMultiBlock(page, first, last);
     }
-
-    _dispatcher.dispatch(DeleteSelectionAction(blockId: first.blockId));
+    return (first: first, last: last);
   }
 
   void _applyInsertText(TextBlockEntity block, int flatOffset, String text) {
@@ -238,7 +266,7 @@ class PageEditingSubsystem {
     block.segments.replaceRange(0, block.segments.length, newSegments);
   }
 
-  TextBlockEntity _applySplit(PageEntity page, TextBlockEntity block, int splitOffset) {
+  TextBlockEntity _applySplit(PageEntity page, TextBlockEntity block, int splitOffset, {String? newBlockId}) {
     final (beforeSegments, afterSegments) = splitSegmentsAt(List.of(block.segments), splitOffset);
 
     final normalizedBefore = beforeSegments.isEmpty ? [const TextSegment(text: '')] : beforeSegments;
@@ -246,7 +274,11 @@ class PageEditingSubsystem {
 
     block.segments.replaceRange(0, block.segments.length, normalizedBefore);
 
-    final newBlock = TextBlockEntity(id: _idService.generateId(), parentId: block.parentId, segments: normalizedAfter);
+    // The block ID is supplied by the caller for live edits (generated once at
+    // dispatch time and recorded in BlockSplitAction.newBlockId) so replay
+    // reproduces the original identity; only a legacy/call-site-constructed
+    // split without an action generates one here.
+    final newBlock = TextBlockEntity(id: newBlockId ?? _idService.generateId(), parentId: block.parentId, segments: normalizedAfter);
 
     final siblings = block.parentId == null ? page.rootBlocks : (page.getBlockById(block.parentId!)?.children ?? page.rootBlocks);
     final currentIndex = siblings.indexOf(block);

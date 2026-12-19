@@ -3,11 +3,12 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
+import 'package:command_it/command_it.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:noetec/service/rename_controller.dart';
 import 'package:noetec/service/vault_file_service.dart';
 import 'package:noetec/systems/page_system/page_system.dart';
+import 'package:noetec/systems/vault/rename_controller.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
 import 'package:watch_it/watch_it.dart';
 
@@ -19,6 +20,13 @@ class PagesPanel extends WatchingWidget {
     final theme = Theme.of(context);
     final tree = watchValue<VaultFileService, List<PageFileNode>>((s) => s.fileTree);
     final vaultFileService = di<VaultFileService>();
+    registerHandler<RenameController, CommandError<String>?>(
+      select: (controller) => controller.confirmCommand.errors,
+      handler: (context, error, cancel) {
+        if (error == null) return;
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not rename page: ${error.error}')));
+      },
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -53,7 +61,8 @@ class PagesPanel extends WatchingWidget {
     if (vault == null) return;
 
     final relativePath = await vaultFileService.createPage(vault.rootPath);
-    di<RenameController>().beginCommand.run(relativePath);
+    final page = await di<PageSystem>().loadPage(relativePath);
+    di<RenameController>().beginCommand.run(page.relativePath);
   }
 }
 
@@ -158,8 +167,9 @@ class _RenameFieldState extends State<_RenameField> {
   void initState() {
     super.initState();
     _rename = di<RenameController>();
-    final nameWithoutExt = widget.node.name.endsWith('.md') ? widget.node.name.substring(0, widget.node.name.length - 3) : widget.node.name;
-    _controller = TextEditingController(text: nameWithoutExt);
+    // The node name IS the page title (the file name additionally carries
+    // the page id and the v4 extension, which the title must not).
+    _controller = TextEditingController(text: widget.node.name);
     _focusNode = FocusNode();
     _focusNode.addListener(_onFocusChange);
     WidgetsBinding.instance.addPostFrameCallback((_) {

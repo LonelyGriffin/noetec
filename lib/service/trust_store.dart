@@ -3,23 +3,30 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 
 import 'file_system_service.dart';
+import 'per_vault_lock.dart';
 
-/// The outcome of a TOFU key observation (docs/archive/contracts/sync-security.md §5.2).
+/// The trust-store identifier of the vault owner key.
+///
+/// The owner key is the vault trust root (docs/archive/contracts/sync-security-v2.md
+/// §2): it is established locally at vault creation or through a trusted
+/// invitation when a user joins, and it is vault-scoped local state that
+/// MUST NOT be synced.
+const String kVaultOwnerKeyId = 'owner';
+
+/// The outcome of comparing a sync key with locally established trust.
 sealed class TrustDecision {
   const TrustDecision();
 }
 
-/// First observation: [key] was not in the trust store and is now pinned
-/// and trusted (§5.2 rule 1).
-final class TrustPinned extends TrustDecision {
-  const TrustPinned({required this.key});
+/// The observed [key] has no locally established trusted counterpart.
+final class TrustUntrusted extends TrustDecision {
+  const TrustUntrusted({required this.key});
 
   final String key;
 }
@@ -44,24 +51,31 @@ final class TrustSubstituted extends TrustDecision {
   final String observedKey;
 }
 
-/// Trust-on-first-use (TOFU) key store (docs/archive/contracts/sync-security.md §5).
+/// Locally established key state in `.noetec/trusted_keys.json`.
 ///
-/// Pins device and identity public keys in `.noetec/trusted_keys.json`
-/// (per-device local state that MUST NOT be synced or shared between vaults,
-/// §5.3) and detects key substitution: an observed key different from the
-/// stored one is rejected and reported via `package:logging` until the user
-/// explicitly confirms it (§5.2 rule 3).
+/// Sync observations never create trust. They only compare against existing
+/// state and report missing trust or key substitution.
 abstract interface class ITrustStore {
-  /// Observes [publicKeyBase64Url] under [identifier] (a `deviceUuid` or a
-  /// `userId`) for the vault at [vaultRootPath].
+  /// Compares [publicKeyBase64Url] under [identifier] with locally established
+  /// trust for the vault at [vaultRootPath].
   ///
-  /// - Key not stored → it is pinned (first observation is trusted) and
-  ///   persisted.
+  /// - Key not stored → untrusted; nothing is persisted.
   /// - Key equal to the stored one → verifies normally.
   /// - Key different from the stored one → key substitution: the stored key
   ///   stays authoritative, the mismatch is logged, and
   ///   [confirmKey] is required to adopt the new key.
   Future<TrustDecision> observeKey(String vaultRootPath, String identifier, String publicKeyBase64Url);
+
+  /// Establishes [publicKeyBase64Url] as the trusted key for [identifier]
+  /// when no key is pinned yet — the trusted-invitation binding
+  /// (sync-security-v2 §2, §3.2 step 2: the participant establishes the
+  /// vault/owner binding locally, NOT from sync contents).
+  ///
+  /// Idempotent when the same key is already pinned. Throws [StateError]
+  /// when a *different* key is already pinned: key substitution keeps the
+  /// stored key authoritative and requires an explicit [confirmKey] (§5.2
+  /// rule 3).
+  Future<void> establishKey(String vaultRootPath, String identifier, String publicKeyBase64Url);
 
   /// Adopts [publicKeyBase64Url] as the trusted key for [identifier] after
   /// the user confirmed a key substitution (§5.2 rule 3).
@@ -69,7 +83,16 @@ abstract interface class ITrustStore {
   /// Throws [ArgumentError] if [identifier] was never pinned.
   Future<void> confirmKey(String vaultRootPath, String identifier, String publicKeyBase64Url);
 
-  /// Resets the trust store, re-arming first-observation trust (§5.3).
+  /// Removes the pinned key for [identifier], leaving every other entry
+  /// untouched.
+  ///
+  /// Unlike [reset] (which drops the whole store), this compensates a single
+  /// binding established by a failed flow without discarding pre-existing
+  /// trust. No-op when [identifier] is not pinned; when the last entry is
+  /// removed the store file is deleted, restoring the never-pinned state.
+  Future<void> removeKey(String vaultRootPath, String identifier);
+
+  /// Removes locally established trust for the vault.
   Future<void> reset(String vaultRootPath);
 
   /// The currently pinned keys, for diagnostics (UI: NOET-33).
@@ -81,56 +104,89 @@ class TrustStoreImpl implements ITrustStore {
 
   final IFileSystemService _fileSystem;
   final Logger _logger = Logger('trust_store');
-  final Map<String, Future<void>> _vaultLocks = {};
+  final PerVaultLock _lock = PerVaultLock();
 
   /// `.noetec/trusted_keys.json` — deliberately outside the syncable
   /// `.sync/` area (§5.1).
   String _storePath(String vaultRootPath) => p.join(vaultRootPath, '.noetec', 'trusted_keys.json');
 
   @override
-  Future<TrustDecision> observeKey(String vaultRootPath, String identifier, String publicKeyBase64Url) => _withVaultLock(vaultRootPath, () async {
+  Future<TrustDecision> observeKey(String vaultRootPath, String identifier, String publicKeyBase64Url) => _lock.run(vaultRootPath, () async {
     final store = await _loadStore(vaultRootPath);
     final stored = store[identifier];
 
     if (stored == null) {
-      store[identifier] = publicKeyBase64Url;
-      await _saveStore(vaultRootPath, store);
-      _logger.info('TOFU: pinned first observed key for $identifier');
-      return TrustPinned(key: publicKeyBase64Url);
+      _logger.warning('No locally established trust for $identifier');
+      return TrustUntrusted(key: publicKeyBase64Url);
     }
     if (stored == publicKeyBase64Url) {
       return TrustVerified(key: stored);
     }
 
     _logger.warning(
-      'TOFU key substitution detected for $identifier — stored: $stored, observed: $publicKeyBase64Url. '
+      'Key substitution detected for $identifier — stored: $stored, observed: $publicKeyBase64Url. '
       'The stored key stays authoritative until the user confirms the new key.',
     );
     return TrustSubstituted(storedKey: stored, observedKey: publicKeyBase64Url);
   });
 
   @override
-  Future<void> confirmKey(String vaultRootPath, String identifier, String publicKeyBase64Url) => _withVaultLock(vaultRootPath, () async {
+  Future<void> establishKey(String vaultRootPath, String identifier, String publicKeyBase64Url) => _lock.run(vaultRootPath, () async {
+    final store = await _loadStore(vaultRootPath);
+    final stored = store[identifier];
+    if (stored == publicKeyBase64Url) {
+      return; // idempotent re-establishment of the same trusted binding
+    }
+    if (stored != null) {
+      throw StateError(
+        'a different key is already trusted for $identifier; the stored key stays authoritative until the user confirms a substitution (sync-security-v2 §5.2 rule 3)',
+      );
+    }
+    store[identifier] = publicKeyBase64Url;
+    await _saveStore(vaultRootPath, store);
+    _logger.info('Locally established trust for $identifier through a trusted invitation');
+  });
+
+  @override
+  Future<void> confirmKey(String vaultRootPath, String identifier, String publicKeyBase64Url) => _lock.run(vaultRootPath, () async {
     final store = await _loadStore(vaultRootPath);
     if (!store.containsKey(identifier)) {
       throw ArgumentError.value(identifier, 'identifier', 'Cannot confirm a key substitution for an identifier that was never pinned');
     }
     store[identifier] = publicKeyBase64Url;
     await _saveStore(vaultRootPath, store);
-    _logger.info('TOFU: user confirmed a new key for $identifier');
+    _logger.info('User confirmed a new locally trusted key for $identifier');
   });
 
   @override
-  Future<void> reset(String vaultRootPath) => _withVaultLock(vaultRootPath, () async {
+  Future<void> removeKey(String vaultRootPath, String identifier) => _lock.run(vaultRootPath, () async {
+    final store = await _loadStore(vaultRootPath);
+    if (store.remove(identifier) == null) {
+      return; // not pinned — nothing this flow established
+    }
+    final path = _storePath(vaultRootPath);
+    if (store.isEmpty) {
+      // Restore the never-pinned state exactly: no store file at all.
+      if (await _fileSystem.fileExists(path)) {
+        await _fileSystem.deleteFile(path);
+      }
+    } else {
+      await _saveStore(vaultRootPath, store);
+    }
+    _logger.info('Removed locally established trust for $identifier');
+  });
+
+  @override
+  Future<void> reset(String vaultRootPath) => _lock.run(vaultRootPath, () async {
     final path = _storePath(vaultRootPath);
     if (await _fileSystem.fileExists(path)) {
       await _fileSystem.deleteFile(path);
-      _logger.info('TOFU trust store reset — first-observation trust re-armed');
+      _logger.info('Locally established trust reset for the vault');
     }
   });
 
   @override
-  Future<Map<String, String>> pinnedKeys(String vaultRootPath) => _withVaultLock(vaultRootPath, () async {
+  Future<Map<String, String>> pinnedKeys(String vaultRootPath) => _lock.run(vaultRootPath, () async {
     final store = await _loadStore(vaultRootPath);
     return Map.unmodifiable(store);
   });
@@ -164,33 +220,5 @@ class TrustStoreImpl implements ITrustStore {
       await _fileSystem.createDirectory(noetecDir);
     }
     await _fileSystem.writeFile(_storePath(vaultRootPath), jsonEncode(store));
-  }
-
-  /// Serializes read-modify-write cycles per vault: the file store has no
-  /// atomicity, so concurrent observations (e.g. several device files in one
-  /// sync cycle) must not lose a pin.
-  ///
-  /// The new head is registered **synchronously, before** awaiting the
-  /// predecessor, so every waiter in the same burst chains onto the most
-  /// recent one and the actions run strictly one at a time. (Registering the
-  /// head *after* the await lets every waiter capture the same predecessor
-  /// and then resume together — interleaving their read-modify-write cycles.)
-  Future<T> _withVaultLock<T>(String vaultRootPath, Future<T> Function() action) async {
-    final previous = _vaultLocks[vaultRootPath];
-    final owner = Completer<void>();
-    _vaultLocks[vaultRootPath] = owner.future; // new head first
-    try {
-      if (previous != null) {
-        try {
-          await previous;
-        } catch (_) {
-          // The previous operation reports its own failure; do not cascade it
-          // into unrelated observations.
-        }
-      }
-      return await action();
-    } finally {
-      owner.complete();
-    }
   }
 }

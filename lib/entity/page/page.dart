@@ -15,9 +15,22 @@ class PageEntity {
   final List<BlockEntity> rootBlocks = [];
   final ValueNotifier<SelectionEntity> selection = ValueNotifier(const NoSelectionEntity());
 
-  PageEntity({required this.id, required this.relativePath});
+  /// The resolved properties of the page root block (`type=page`): the
+  /// envelope props of the page v4 projection. `title` lives here and never
+  /// in the file name (the file name is derived, not authoritative).
+  final Map<String, Object?> rootProps;
 
-  String get title => p.basenameWithoutExtension(relativePath);
+  /// Display title: the root block's `title` property, falling back to the
+  /// title part of the projection file name (`<title>.<pageId>.noetec.json`).
+  String get title {
+    final title = rootProps['title'];
+    if (title is String && title.isNotEmpty) return title;
+    final stem = p.basename(relativePath);
+    final dot = stem.indexOf('.');
+    return dot > 0 ? stem.substring(0, dot) : p.basenameWithoutExtension(stem);
+  }
+
+  PageEntity({required this.id, required this.relativePath, Map<String, Object?>? rootProps}) : rootProps = rootProps ?? {};
 
   BlockEntity? getBlockById(String blockId) => blocks[blockId];
 

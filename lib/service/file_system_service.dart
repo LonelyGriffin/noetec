@@ -36,6 +36,8 @@ abstract interface class IFileSystemService {
 
   Future<void> deleteFile(String path);
 
+  Future<void> deleteDirectory(String path);
+
   Future<void> renameFileOrDirectory(String oldPath, String newPath);
 
   Stream<FileEntry> watchDirectory(String path, {Duration pollInterval = const Duration(seconds: 5)});
@@ -65,18 +67,31 @@ class FileSystemServiceImpl implements IFileSystemService {
   @override
   Future<List<FileEntry>> listDirectory(String path) async {
     final dir = Directory(path);
-    final entries = await dir.list().toList();
-    return [
-      for (final entry in entries)
-        if (entry is Directory)
-          FileEntry(name: p.basename(entry.path), path: entry.path, isDirectory: true)
-        else if (entry is File)
-          FileEntry(name: p.basename(entry.path), path: entry.path, isDirectory: false, lastModified: await entry.lastModified()),
-    ];
+    try {
+      final result = <FileEntry>[];
+      await for (final entry in dir.list()) {
+        try {
+          if (entry is Directory) {
+            result.add(FileEntry(name: p.basename(entry.path), path: entry.path, isDirectory: true));
+          } else if (entry is File) {
+            result.add(FileEntry(name: p.basename(entry.path), path: entry.path, isDirectory: false, lastModified: await entry.lastModified()));
+          }
+        } on FileSystemException {
+          if (await entry.exists()) rethrow;
+        }
+      }
+      return result;
+    } on FileSystemException {
+      if (!await dir.exists()) return const [];
+      rethrow;
+    }
   }
 
   @override
   Future<void> deleteFile(String path) => File(path).delete();
+
+  @override
+  Future<void> deleteDirectory(String path) => Directory(path).delete(recursive: true);
 
   @override
   Future<void> renameFileOrDirectory(String oldPath, String newPath) async {

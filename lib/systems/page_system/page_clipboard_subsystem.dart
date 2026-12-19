@@ -3,47 +3,37 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
+// Plain-text clipboard over the page model (STORAGE_REDESIGN_PLAN.md этап 7):
+// the Markdown clipboard pipeline is gone with the Markdown storage. Copy
+// serializes the selected blocks as plain text (blocks separated by blank
+// lines); paste splits text into blocks on blank lines. Block IDs for pasted
+// blocks are generated ONCE here at dispatch time — the persistence layer
+// snapshots the resulting editor state into the durable branch WAL, so a
+// replayed session reproduces these identities; nothing generates IDs during
+// replay.
+
 import 'package:noetec/entity/page/block/text/text.dart';
 import 'package:noetec/entity/page/block/text/text_segment.dart';
 import 'package:noetec/entity/page/page.dart';
+import 'package:noetec/entity/page/page_edit_action.dart';
 import 'package:noetec/entity/page/selection.dart';
 import 'package:noetec/service/id_service.dart';
-import 'package:noetec/systems/markdown_system/markdown_system.dart';
 import 'package:noetec/systems/page_system/page_system.dart';
 import 'package:noetec/systems/page_system/segment_utils.dart';
 
 class PageClipboardSubsystem {
   final PageSystem _pageSystem;
-  final MarkdownSystem _markdownSystem;
   final IIdService _idService;
 
-  PageClipboardSubsystem(this._pageSystem, this._markdownSystem, this._idService);
+  PageClipboardSubsystem(this._pageSystem, this._idService);
 
-  String? copy() {
+  String? extractSelectionText() {
     final page = _pageSystem.getActivePage();
     if (page == null) return null;
-
-    final markdown = _extractSelectedMarkdown(page);
-    return markdown;
+    return _extractSelectedText(page);
   }
 
-  void cut() {
-    final page = _pageSystem.getActivePage();
-    if (page == null) return;
-
-    final markdown = _extractSelectedMarkdown(page);
-    if (markdown == null) return;
-
-    _pageSystem.editing.deleteSelection();
-  }
-
-  String? getCutMarkdown() {
-    final page = _pageSystem.getActivePage();
-    if (page == null) return null;
-    return _extractSelectedMarkdown(page);
-  }
-
-  void paste(String markdown) {
+  void paste(String text) {
     final page = _pageSystem.getActivePage();
     if (page == null) return;
 
@@ -57,18 +47,22 @@ class PageClipboardSubsystem {
     final cursor = selection.cursorPos;
     if (cursor is! CursorPositionInTextBlock) return;
 
-    final parsedBlocks = _markdownSystem.parseMarkdown(markdown);
+    final lines = text.replaceAll('\r\n', '\n').split(RegExp(r'\n\s*\n')).map((chunk) => chunk.trim()).where((chunk) => chunk.isNotEmpty).toList();
 
-    if (parsedBlocks.isEmpty) return;
+    if (lines.isEmpty) return;
 
-    if (parsedBlocks.length == 1) {
-      _insertSegmentsAtCursor(page, cursor, parsedBlocks.first.segments);
+    if (lines.length == 1) {
+      _insertSegmentsAtCursor(page, cursor, [TextSegment(text: lines.first)]);
     } else {
-      _insertBlocksAtCursor(page, cursor, parsedBlocks);
+      _insertBlocksAtCursor(page, cursor, lines);
     }
+
+    // Record the paste so the durable branch WAL snapshots it (state-based:
+    // the created block IDs were assigned above, at dispatch time).
+    _pageSystem.actionDispatcher.dispatch(PasteTextAction(blockId: cursor.blockId, clipboardContent: text, flatOffset: cursor.flatOffsetIn(page)));
   }
 
-  String? _extractSelectedMarkdown(PageEntity page) {
+  String? _extractSelectedText(PageEntity page) {
     final selection = page.selection.value;
     if (selection is! RangeSelectionEntity) return null;
 
@@ -88,15 +82,14 @@ class PageClipboardSubsystem {
       final firstFlat = block.flatOffsetFromCursor(first.segmentIndex, first.offset);
       final lastFlat = block.flatOffsetFromCursor(last.segmentIndex, last.offset);
 
-      return _markdownSystem.serializeBlocks([block], ranges: [(firstFlat, lastFlat)]);
+      return block.computeAllSegmentsText().substring(firstFlat, lastFlat);
     }
 
     final ids = page.flatBlockIds();
     final firstIdx = ids.indexOf(first.blockId);
     final lastIdx = ids.indexOf(last.blockId);
 
-    final blocks = <TextBlockEntity>[];
-    final ranges = <(int, int)?>[];
+    final parts = <String>[];
 
     for (var i = firstIdx; i <= lastIdx; i++) {
       final block = page.getBlockById(ids[i]);
@@ -104,19 +97,16 @@ class PageClipboardSubsystem {
 
       if (i == firstIdx) {
         final firstFlat = block.flatOffsetFromCursor(first.segmentIndex, first.offset);
-        blocks.add(block);
-        ranges.add((firstFlat, block.computeAllSegmentsText().length));
+        parts.add(block.computeAllSegmentsText().substring(firstFlat));
       } else if (i == lastIdx) {
         final lastFlat = block.flatOffsetFromCursor(last.segmentIndex, last.offset);
-        blocks.add(block);
-        ranges.add((0, lastFlat));
+        parts.add(block.computeAllSegmentsText().substring(0, lastFlat));
       } else {
-        blocks.add(block);
-        ranges.add(null);
+        parts.add(block.computeAllSegmentsText());
       }
     }
 
-    return _markdownSystem.serializeBlocks(blocks, ranges: ranges);
+    return parts.join('\n\n');
   }
 
   void _insertSegmentsAtCursor(PageEntity page, CursorPositionInTextBlock cursor, List<TextSegment> pasteSegments) {
@@ -139,7 +129,7 @@ class PageClipboardSubsystem {
     page.selection.value = SingleCursorSelectionEntity(cursorPos: block.cursorPosFromFlatOffset(newCursorFlat));
   }
 
-  void _insertBlocksAtCursor(PageEntity page, CursorPositionInTextBlock cursor, List<TextBlockEntity> pasteBlocks) {
+  void _insertBlocksAtCursor(PageEntity page, CursorPositionInTextBlock cursor, List<String> lines) {
     final block = page.getBlockById(cursor.blockId);
     if (block is! TextBlockEntity) return;
 
@@ -148,28 +138,37 @@ class PageClipboardSubsystem {
 
     final (before, after) = splitSegmentsAt(segs, flatOffset);
 
-    final firstPasteSegs = List.of(pasteBlocks.first.segments);
-    final currentBlockNewSegs = [...before, ...firstPasteSegs];
+    final currentBlockNewSegs = [...before, TextSegment(text: lines.first)];
     final currentNormalized = normalizeSegments(currentBlockNewSegs);
     block.segments.replaceRange(0, block.segments.length, currentNormalized);
 
     final siblings = block.parentId == null ? page.rootBlocks : (page.getBlockById(block.parentId!)?.children ?? page.rootBlocks);
     var insertIdx = siblings.indexOf(block) + 1;
 
-    for (var i = 1; i < pasteBlocks.length - 1; i++) {
-      final middleBlock = pasteBlocks[i];
+    for (var i = 1; i < lines.length - 1; i++) {
+      final middleBlock = TextBlockEntity(
+        id: _idService.generateId(),
+        parentId: block.parentId,
+        segments: [TextSegment(text: lines[i])],
+      );
       page.addBlockAt(middleBlock, insertIdx);
       insertIdx++;
     }
 
-    final lastPasteSegs = List.of(pasteBlocks.last.segments);
-    final afterBlockSegs = [...lastPasteSegs, ...after];
+    final afterBlockSegs = [TextSegment(text: lines.last), ...after];
     final afterNormalized = normalizeSegments(afterBlockSegs);
 
     final newBlock = TextBlockEntity(id: _idService.generateId(), parentId: block.parentId, segments: afterNormalized);
     page.addBlockAt(newBlock, insertIdx);
 
-    final lastPastedLen = lastPasteSegs.fold<int>(0, (sum, s) => sum + s.text.length);
-    page.selection.value = SingleCursorSelectionEntity(cursorPos: newBlock.cursorPosFromFlatOffset(lastPastedLen));
+    page.selection.value = SingleCursorSelectionEntity(cursorPos: newBlock.cursorPosFromFlatOffset(lines.last.length));
+  }
+}
+
+extension on CursorPositionInTextBlock {
+  int flatOffsetIn(PageEntity page) {
+    final block = page.getBlockById(blockId);
+    if (block is! TextBlockEntity) return 0;
+    return block.flatOffsetFromCursor(segmentIndex, offset);
   }
 }

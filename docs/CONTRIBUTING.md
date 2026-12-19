@@ -50,11 +50,9 @@ workflow applies to human and AI-assisted changes.
   [decisions/](decisions/README.md). Keep these current; archive a replaced
   decision instead of keeping competing versions in the live catalog.
 - Add appropriate tests for new or changed behavior. Unit/widget tests mirror
-  `lib/` under `test/lib/`; non-UI integration scenarios live in `test/integration/`
+  `lib/` under `test/lib/`; non-UI integration scenarios live in `test/scenarios/`
   and run with `flutter test`. UI integration scenarios are grouped by workflow
   in `integration_test/` to reduce native app launches.
-- Never edit generated files (`*.g.dart`, `*.freezed.dart`) — regenerate them with
-  `dart run build_runner build` instead.
 - No `print()` in production code — use `package:logging`.
 - Update affected documentation when behavior, formats, or architectural decisions change.
 
@@ -62,12 +60,11 @@ workflow applies to human and AI-assisted changes.
 
 For code changes:
 
-- Regenerate code when required, then run `dart run scripts/lint.dart` and `flutter test`.
+- Run `dart run scripts/lint.dart` and `flutter test`.
 - Run relevant integration tests when the change affects user-facing workflows.
 - Describe any manual checks and anything you could not verify in the PR.
 
-For documentation-only changes, code checks, tests, and code generation are not
-required. Instead:
+For documentation-only changes, code checks and tests are not required. Instead:
 
 - Check accuracy, links, paths, and command examples. Do not run destructive or
   state-changing commands just to validate an example.
@@ -100,7 +97,6 @@ Install a Flutter SDK whose bundled Dart version satisfies `environment.sdk` in
 git clone https://github.com/LonelyGriffin/noetec.git   # or your fork
 cd noetec
 flutter pub get
-dart run build_runner build
 dart run scripts/setup_project.dart   # installs the git pre-commit hook
 ```
 
@@ -116,7 +112,6 @@ All commands run from the repo root.
 | `dart run scripts/lint.dart` | Run code quality checks |
 | `flutter test` | Run the unit/widget test suite (`test/`) |
 | `dart run scripts/run_integration_tests.dart` | Run integration tests (`integration_test/`) |
-| `dart run build_runner build` | Code generation (json_serializable, etc.) — run after changing serializable classes |
 
 ### Where to look
 

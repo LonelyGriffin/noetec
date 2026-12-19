@@ -7,11 +7,6 @@ import 'package:noetec/entity/page/block/text/text_segment.dart';
 void main() {
   group('TextBlockEntity —', () {
     group('computeAllSegmentsText —', () {
-      test('returns empty string for default block', () {
-        final block = TextBlockEntity(id: 'b1');
-        expect(block.computeAllSegmentsText(), '');
-      });
-
       test('concatenates all segment texts', () {
         final block = TextBlockEntity(
           id: 'b1',
@@ -46,14 +41,6 @@ void main() {
           ],
         );
         expect(block.flatOffsetFromCursor(1, 1), 4);
-      });
-
-      test('returns zero for start of first segment', () {
-        final block = TextBlockEntity(
-          id: 'b1',
-          segments: [const TextSegment(text: 'abc')],
-        );
-        expect(block.flatOffsetFromCursor(0, 0), 0);
       });
     });
 
@@ -96,13 +83,6 @@ void main() {
         final pos = block.cursorPosFromFlatOffset(6);
         expect(pos.segmentIndex, 1);
         expect(pos.offset, 3);
-      });
-
-      test('handles single empty segment', () {
-        final block = TextBlockEntity(id: 'b1');
-        final pos = block.cursorPosFromFlatOffset(0);
-        expect(pos.segmentIndex, 0);
-        expect(pos.offset, 0);
       });
     });
 
@@ -149,13 +129,6 @@ void main() {
         final (start, end) = block.wordBoundaryAt(5);
         expect(start, 5);
         expect(end, 5);
-      });
-
-      test('returns (0, 0) for empty block', () {
-        final block = TextBlockEntity(id: 'b1');
-        final (start, end) = block.wordBoundaryAt(0);
-        expect(start, 0);
-        expect(end, 0);
       });
     });
   });

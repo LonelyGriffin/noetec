@@ -17,6 +17,11 @@ class FakeFileSystemService implements IFileSystemService {
   final Map<String, String> files = {};
   final Set<String> directories = {};
 
+  int deleteDirectoryCalls = 0;
+  Exception? Function(String path)? createDirectoryError;
+  Exception? Function(String path)? writeFileError;
+  Exception? deleteDirectoryError;
+
   String _normalize(String path) => path.replaceAll('\\', '/');
 
   @override
@@ -24,7 +29,14 @@ class FakeFileSystemService implements IFileSystemService {
 
   @override
   Future<void> createDirectory(String path) async {
-    directories.add(_normalize(path));
+    final normalized = _normalize(path);
+    final error = createDirectoryError?.call(normalized);
+    if (error != null) throw error;
+    // Mirror Directory.create(recursive: true): every ancestor exists afterwards.
+    final segments = normalized.split('/');
+    for (var i = 1; i <= segments.length; i++) {
+      directories.add(segments.sublist(0, i).join('/'));
+    }
   }
 
   @override
@@ -38,7 +50,10 @@ class FakeFileSystemService implements IFileSystemService {
 
   @override
   Future<void> writeFile(String path, String content) async {
-    files[_normalize(path)] = content;
+    final normalized = _normalize(path);
+    final error = writeFileError?.call(normalized);
+    if (error != null) throw error;
+    files[normalized] = content;
   }
 
   @override
@@ -81,6 +96,16 @@ class FakeFileSystemService implements IFileSystemService {
   }
 
   @override
+  Future<void> deleteDirectory(String path) async {
+    deleteDirectoryCalls++;
+    final error = deleteDirectoryError;
+    if (error != null) throw error;
+    final normalized = _normalize(path);
+    directories.removeWhere((dir) => dir == normalized || dir.startsWith('$normalized/'));
+    files.removeWhere((key, _) => key.startsWith('$normalized/'));
+  }
+
+  @override
   Future<void> renameFileOrDirectory(String oldPath, String newPath) async {}
 
   @override
@@ -96,6 +121,8 @@ class FakeFileSystemService implements IFileSystemService {
 class FakeVaultRepository implements IVaultRepository {
   List<VaultEntity> _vaults = [];
 
+  Exception? addToRecentError;
+
   @override
   Future<List<VaultEntity>> loadRecentVaults() async => List.of(_vaults);
 
@@ -106,6 +133,8 @@ class FakeVaultRepository implements IVaultRepository {
 
   @override
   Future<void> addToRecent(VaultEntity vault) async {
+    final error = addToRecentError;
+    if (error != null) throw error;
     _vaults.removeWhere((existing) => existing.id == vault.id);
     _vaults.insert(0, vault);
   }
@@ -124,31 +153,60 @@ class FakeIdService implements IIdService {
 }
 
 class FakeDeviceService implements IDeviceService {
-  DeviceIdentity? _device;
+  final Map<String, DeviceIdentity> _devices = {};
+  DeviceIdentity? _current;
+
+  Exception? Function(String vaultRootPath, String vaultId)? ensureDeviceError;
+
+  static String _key(String vaultRootPath) => vaultRootPath.replaceAll('\\', '/');
 
   @override
-  DeviceIdentity? get currentDevice => _device;
+  DeviceIdentity? get currentDevice => _current;
 
   @override
   Future<DeviceIdentity> ensureDevice(String vaultRootPath, String vaultId) async {
-    _device = DeviceIdentity(uuid: 'test-device-uuid', name: 'test', createdAt: DateTime.now(), lastHlc: null);
-    return _device!;
+    final error = ensureDeviceError?.call(vaultRootPath, vaultId);
+    if (error != null) throw error;
+    final key = _key(vaultRootPath);
+    final existing = _devices[key];
+    if (existing != null) {
+      _current = existing;
+      return existing;
+    }
+    final created = DeviceIdentity(uuid: 'test-device-uuid-${_devices.length}', name: 'test', createdAt: DateTime.now(), lastHlc: null);
+    _devices[key] = created;
+    _current = created;
+    return created;
   }
 
   @override
-  Future<void> updateLastHlc(String vaultRootPath, String hlcKey) async {}
+  Future<DeviceIdentity> resetDeviceIdentity(String vaultRootPath, String newUuid, String name) async {
+    final created = DeviceIdentity(uuid: newUuid, name: name, createdAt: DateTime.now(), lastHlc: null);
+    _devices[_key(vaultRootPath)] = created;
+    _current = created;
+    return created;
+  }
+
+  @override
+  Future<void> updateLastHlc(String vaultRootPath, String hlcKey) async {
+    final current = _current;
+    if (current == null) return;
+    _current = current.withLastHlc(hlcKey);
+    _devices[_key(vaultRootPath)] = _current!;
+  }
 
   @override
   Future<DeviceIdentity> renameDevice(String vaultRootPath, String newName) async {
-    final d = _device;
-    if (d == null) throw StateError('no device');
-    _device = d.withName(newName);
-    return _device!;
+    final current = _current;
+    if (current == null) throw StateError('no device');
+    _current = current.withName(newName);
+    _devices[_key(vaultRootPath)] = _current!;
+    return _current!;
   }
 
   @override
   void clear() {
-    _device = null;
+    _current = null;
   }
 }
 
@@ -159,6 +217,9 @@ void main() {
     late FakeIdService fakeIdService;
     late FakeDeviceService fakeDeviceService;
     late VaultSystem vaultSystem;
+    late Object? bootstrapFailure;
+    late int bootstrapCalls;
+    late VaultEntity? bootstrappedVault;
 
     setUp(() {
       Command.globalExceptionHandler = (_, _) {};
@@ -166,7 +227,26 @@ void main() {
       fakeRepository = FakeVaultRepository();
       fakeIdService = FakeIdService();
       fakeDeviceService = FakeDeviceService();
-      vaultSystem = VaultSystem(fakeFileSystem, fakeRepository, fakeIdService, fakeDeviceService);
+      bootstrapFailure = null;
+      bootstrapCalls = 0;
+      bootstrappedVault = null;
+      // The owner bootstrap is a mandatory constructor callback; tests drive
+      // it through [bootstrapFailure] (a failing bootstrap) and observe
+      // [bootstrapCalls]/[bootstrappedVault].
+      vaultSystem = VaultSystem(
+        fakeFileSystem,
+        fakeRepository,
+        fakeIdService,
+        fakeDeviceService,
+        onVaultCreated: (vault) async {
+          bootstrapCalls++;
+          bootstrappedVault = vault;
+          final failure = bootstrapFailure;
+          if (failure != null) {
+            Error.throwWithStackTrace(failure, StackTrace.current);
+          }
+        },
+      );
     });
 
     tearDown(() {
@@ -197,6 +277,199 @@ void main() {
       await expectLater(vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'existing')), throwsA(isA<DirectoryAlreadyExistsException>()));
     });
 
+    group('createVault failure compensation —', () {
+      bool hasPartialState(String root) => fakeFileSystem.directories.any((dir) => dir.startsWith('$root/')) || fakeFileSystem.files.keys.any((key) => key.startsWith('$root/'));
+
+      test('pre-existing directory is left untouched and no cleanup runs', () async {
+        fakeFileSystem.directories.add('/test/existing');
+        fakeFileSystem.files['/test/existing/keep.txt'] = 'keep';
+
+        await expectLater(vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'existing')), throwsA(isA<DirectoryAlreadyExistsException>()));
+
+        expect(fakeFileSystem.directories, contains('/test/existing'));
+        expect(fakeFileSystem.files['/test/existing/keep.txt'], 'keep');
+        expect(fakeFileSystem.deleteDirectoryCalls, 0);
+      });
+
+      test('failure before the vault directory exists skips cleanup and allows retry', () async {
+        fakeFileSystem.createDirectoryError = (path) => path.endsWith('.noetec') ? Exception('mkdir failed') : null;
+
+        await expectLater(vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault')), throwsA(isA<Exception>()));
+
+        expect(hasPartialState('/test/my-vault'), isFalse);
+        expect(fakeFileSystem.deleteDirectoryCalls, 0);
+
+        fakeFileSystem.createDirectoryError = null;
+        await vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault'));
+        expect(vaultSystem.currentVault.value, isNotNull);
+      });
+
+      test('failure creating a subdirectory removes the partial directory and allows retry', () async {
+        fakeFileSystem.createDirectoryError = (path) => path.contains('/.sync') ? Exception('mkdir failed') : null;
+
+        await expectLater(vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault')), throwsA(isA<Exception>()));
+
+        expect(hasPartialState('/test/my-vault'), isFalse);
+        expect(fakeFileSystem.deleteDirectoryCalls, 1);
+
+        fakeFileSystem.createDirectoryError = null;
+        await vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault'));
+        expect(vaultSystem.currentVault.value, isNotNull);
+      });
+
+      test('failure writing vault.json removes the partial directory and allows retry', () async {
+        fakeFileSystem.writeFileError = (path) => path.endsWith('vault.json') ? Exception('write failed') : null;
+
+        await expectLater(vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault')), throwsA(isA<Exception>()));
+
+        expect(hasPartialState('/test/my-vault'), isFalse);
+        expect(fakeFileSystem.deleteDirectoryCalls, 1);
+
+        fakeFileSystem.writeFileError = null;
+        await vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault'));
+        expect(vaultSystem.currentVault.value, isNotNull);
+      });
+
+      test('failure in ensureDevice removes the partial directory and allows retry', () async {
+        fakeDeviceService.ensureDeviceError = (_, _) => Exception('device failed');
+
+        await expectLater(vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault')), throwsA(isA<Exception>()));
+
+        expect(hasPartialState('/test/my-vault'), isFalse);
+        expect(fakeFileSystem.deleteDirectoryCalls, 1);
+        expect(vaultSystem.currentVault.value, isNull);
+        expect(fakeDeviceService.currentDevice, isNull);
+
+        fakeDeviceService.ensureDeviceError = null;
+        await vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault'));
+        expect(vaultSystem.currentVault.value, isNotNull);
+      });
+
+      test('onVaultCreated bootstrap failure propagates, removes the partial directory, and allows retry', () async {
+        final bootstrapError = Exception('bootstrap failed');
+        bootstrapFailure = bootstrapError;
+
+        await expectLater(vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault')), throwsA(same(bootstrapError)));
+
+        expect(hasPartialState('/test/my-vault'), isFalse);
+        expect(fakeFileSystem.deleteDirectoryCalls, 1);
+        expect(vaultSystem.currentVault.value, isNull);
+        expect(fakeDeviceService.currentDevice, isNull);
+
+        bootstrapFailure = null;
+        await vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault'));
+        expect(vaultSystem.currentVault.value, isNotNull);
+      });
+
+      test('createVault awaits the owner bootstrap before announcing the vault', () async {
+        final announced = <VaultEntity>[];
+        final sub = vaultSystem.vaultCreated.listen(announced.add);
+
+        await vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault'));
+        await pumpEventQueue();
+
+        expect(bootstrapCalls, 1);
+        expect(bootstrappedVault, isNotNull);
+        expect(announced, hasLength(1));
+        // The vault is open and the bootstrap has completed by the time the
+        // creation is announced: listeners see an established owner.
+        expect(announced.single.id, bootstrappedVault!.id);
+        expect(vaultSystem.currentVault.value!.id, bootstrappedVault!.id);
+        await sub.cancel();
+      });
+
+      test('post-bootstrap addToRecent failure keeps the valid vault and state', () async {
+        final recentError = Exception('recents store failed');
+        fakeRepository.addToRecentError = recentError;
+
+        await expectLater(vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault')), throwsA(same(recentError)));
+
+        // Past the compensation boundary: the error fails the command but the
+        // valid vault, its on-disk state, and the notifiers must survive.
+        expect(bootstrapCalls, 1);
+        expect(fakeFileSystem.directories.any((dir) => dir.startsWith('/test/my-vault/')), isTrue);
+        expect(fakeFileSystem.files.keys.any((key) => key.endsWith('.noetec/vault.json')), isTrue);
+        expect(fakeFileSystem.deleteDirectoryCalls, 0);
+        expect(vaultSystem.currentVault.value, isNotNull);
+        expect(vaultSystem.currentVault.value!.name, 'my-vault');
+        expect(fakeDeviceService.currentDevice, isNotNull);
+      });
+
+      test('device restore failure still cleans up and propagates the original bootstrap error', () async {
+        fakeFileSystem.files['/existing/path/.noetec/vault.json'] =
+            '{"id":"existing-id","name":"Existing",'
+            '"rootPath":"/existing/path",'
+            '"createdAt":"2026-01-01T00:00:00.000Z"}';
+        await vaultSystem.openVaultCommand.runAsync('/existing/path');
+        await fakeDeviceService.renameDevice('/existing/path', 'old-device');
+
+        final bootstrapError = Exception('bootstrap failed');
+        bootstrapFailure = bootstrapError;
+        // The creation itself succeeds through ensureDevice; only the rollback
+        // re-ensure of the previous vault's device fails.
+        fakeDeviceService.ensureDeviceError = (root, _) => root.replaceAll('\\', '/') == '/existing/path' ? Exception('restore failed') : null;
+
+        await expectLater(vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault')), throwsA(same(bootstrapError)));
+
+        expect(hasPartialState('/test/my-vault'), isFalse);
+        expect(fakeFileSystem.deleteDirectoryCalls, 1);
+        expect(vaultSystem.currentVault.value!.id, 'existing-id');
+      });
+
+      test('failure with a vault already open restores the previous vault and device', () async {
+        fakeFileSystem.files['/existing/path/.noetec/vault.json'] =
+            '{"id":"existing-id","name":"Existing",'
+            '"rootPath":"/existing/path",'
+            '"createdAt":"2026-01-01T00:00:00.000Z"}';
+        await vaultSystem.openVaultCommand.runAsync('/existing/path');
+        final previousDevice = fakeDeviceService.currentDevice!;
+        await fakeDeviceService.renameDevice('/existing/path', 'old-device');
+
+        final bootstrapError = Exception('bootstrap failed');
+        bootstrapFailure = bootstrapError;
+
+        await expectLater(vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault')), throwsA(same(bootstrapError)));
+
+        expect(hasPartialState('/test/my-vault'), isFalse);
+        expect(fakeFileSystem.deleteDirectoryCalls, 1);
+        expect(vaultSystem.currentVault.value, isNotNull);
+        expect(vaultSystem.currentVault.value!.id, 'existing-id');
+        expect(vaultSystem.currentVault.value!.rootPath, '/existing/path');
+        expect(fakeDeviceService.currentDevice, isNotNull);
+        expect(fakeDeviceService.currentDevice!.uuid, previousDevice.uuid);
+        expect(fakeDeviceService.currentDevice!.name, 'old-device');
+      });
+
+      test('failure before ensureDevice with a vault already open leaves the previous state untouched', () async {
+        fakeFileSystem.files['/existing/path/.noetec/vault.json'] =
+            '{"id":"existing-id","name":"Existing",'
+            '"rootPath":"/existing/path",'
+            '"createdAt":"2026-01-01T00:00:00.000Z"}';
+        await vaultSystem.openVaultCommand.runAsync('/existing/path');
+        await fakeDeviceService.renameDevice('/existing/path', 'old-device');
+
+        fakeFileSystem.createDirectoryError = (path) => path.contains('/.sync') ? Exception('mkdir failed') : null;
+
+        await expectLater(vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault')), throwsA(isA<Exception>()));
+
+        expect(hasPartialState('/test/my-vault'), isFalse);
+        expect(fakeFileSystem.deleteDirectoryCalls, 1);
+        expect(vaultSystem.currentVault.value!.id, 'existing-id');
+        expect(fakeDeviceService.currentDevice!.name, 'old-device');
+      });
+
+      test('cleanup failure is logged and the original error still propagates', () async {
+        final writeError = Exception('write failed');
+        fakeFileSystem.writeFileError = (path) => path.endsWith('vault.json') ? writeError : null;
+        fakeFileSystem.deleteDirectoryError = Exception('cleanup failed');
+
+        await expectLater(vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault')), throwsA(same(writeError)));
+
+        expect(hasPartialState('/test/my-vault'), isTrue);
+        expect(fakeFileSystem.deleteDirectoryCalls, 1);
+      });
+    });
+
     test('openVault — opens valid vault and sets currentVault', () async {
       fakeFileSystem.files['/existing/path/.noetec/vault.json'] =
           '{"id":"existing-id","name":"Existing",'
@@ -211,6 +484,14 @@ void main() {
 
     test('openVault — throws InvalidVaultException on non-vault path', () async {
       await expectLater(vaultSystem.openVaultCommand.runAsync('/non/vault'), throwsA(isA<InvalidVaultException>()));
+    });
+
+    test('openVault — rejects malformed and non-object manifests', () async {
+      for (final content in ['not json', '[]', '{"id":1}']) {
+        fakeFileSystem.files['/existing/path/.noetec/vault.json'] = content;
+
+        await expectLater(vaultSystem.openVaultCommand.runAsync('/existing/path'), throwsA(isA<InvalidVaultException>()));
+      }
     });
 
     test('closeVault — sets currentVault to null', () async {

@@ -17,23 +17,23 @@ as development goes on.
 
 Getting the app to a usable prototype for windows and android. Plan to test and use only yourself
 
-- ✅ Foundation 
-  - ✅ Vault management — create/open vaults on plain local Markdown files
+- ✅ Foundation
+  - ✅ Vault management — create/open new block-centric JSON v4 vaults
   - ✅ Block-based page model with stable block IDs
-  - ✅ Operation log (OpLog) with WAL persistence and crash recovery
+  - ✅ Vault-wide signed journal with durable unsaved-branch WAL and crash recovery
   - ✅ Local-first, offline-first operation
-- 🔨 Basic editor functionality 
+- 🔨 Basic editor functionality
   - ✅ Basic page/block editor — create, edit, and rename pages
   - ✅ Text editing — selection, clipboard, IME/keyboard/pointer input
-  - 🔨 Markdown round-trip — basic text blocks only
-    - ✅ Text paragraph 
+  - 🔨 Editor block coverage and JSON v4 round-trip
+    - ✅ Text paragraph
     - 🔨 Link
     - 🔜 Header
-- 🔨 Basic sync & user system 
-  - 🔨 Device and user identity
-  - 🔨 File-based sync engine — Auto conflict resolution, external-edit handling
-  - 🔜 Manual conflict resolution
-  - 🔜 End-to-end sync hardening and verification
+- 🔨 Basic sync & user system
+  - ✅ Device and user identity with signed registries
+  - 🔨 File-based sync engine — saved-state merge, verification, and recovery; hardening continues
+  - 🔨 Manual conflict resolution — merge/resolution engine exists; visual resolution UX remains
+  - 🔨 End-to-end sync hardening and verification
 - ⏳ QoL & UI/UX 
   - ⏳ Rework the prototype UI into a polished, friendly interface
   - ⏳ Quality-of-life improvements — smoother editing, shortcuts, visual feedback
@@ -47,12 +47,29 @@ Getting the app to a usable prototype for windows and android. Plan to test and 
   - ⏳ Refactoring and polish app architecture
   - ⏳ Polish and stabilize the prototype behavior
 
+## ✅ Storage redesign (page v4 / sync v3)
+
+The core redesign is implemented end to end for new vaults. Hardening and daily-use
+validation continue in the prototype phase above. Legacy vaults are not migrated.
+See the [implementation history](../../STORAGE_REDESIGN_PLAN.md).
+
+- ✅ Block-centric vault model and canonical JSON page projections
+  - ✅ Strict JSON v4 codec with title + full-ID filenames; no legacy-vault migration
+  - ✅ Global block placements, occurrences, and atomic cross-page transactions
+- ✅ Vault-wide state-based synchronization
+  - ✅ Field versions, explicit conflict resolutions, equivalent versions, and structural conflicts
+  - ✅ Per-device segmented streams with one end seal per file
+  - ✅ Irreplaceable local writer state, durable outbox, and partial-write recovery
+- ✅ Content-addressed whole-file attachments
+- ✅ Separate local writer-state and rebuildable SQLite-index databases
+- ✅ End-to-end activation for new vaults only, without competing v2/v3 authorities
+
 ## ⏳ Expansion (beta version)
 
 An app with rich functionality and full features. I'm planning to test it out with a small, close circle of people.
 
-- ⏳ Full markdown editor 
-  - ⏳ Extend the editor to full markdown block coverage
+- ⏳ Full block editor and text-format interoperability
+  - ⏳ Extend the editor to full block coverage, with Markdown import/export
     - ⏳ lists
     - ⏳ tasks (simple checkboxes)
     - ⏳ code
@@ -63,7 +80,7 @@ An app with rich functionality and full features. I'm planning to test it out wi
   - ⏳ Slash-commands
   - ⏳ Embeds
   - ⏳ Mathematics formulas
-- ⏳ Indexing and cache systems
+- ✅ Core derived SQLite index and warm-restart cache
 - ⏳ Meta-properties — status, start/end dates, custom properties
 - ⏳ Search
 - ⏳ Block references and backlinks
@@ -84,7 +101,7 @@ An app with rich functionality and full features. I'm planning to test it out wi
 
 To create an app that fits a wide audience and different use cases.
 
-- ⏳ Server-based sync — self-hosted or hosted master copy
+- ⏳ Server-based sync — self-hosted or hosted durable replica and central services, with the same verified client-side merge
 - ⏳ Teams, roles, and access control (requires server sync)
 - ⏳ Peer-to-peer sync — devices synchronize directly
 - ⏳ Real-time co-editing via CRDT

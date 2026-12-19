@@ -1,50 +1,10 @@
-import 'package:noetec/service/secure_key_store.dart';
+// Noetec.
+// Copyright (c) 2026 The Noetec Authors.
+// See the AUTHORS file for the full list of contributors.
+// AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
+//
+// Re-export of the standalone in-memory [ISecureKeyStore] test fake so the
+// integration tests share the same implementation (and production slot
+// layout) as the unit-test harnesses — no per-tree copies that drift apart.
 
-class InMemorySecureKeyStore implements ISecureKeyStore {
-  final _store = <String, String>{};
-
-  @override
-  Future<void> storeDevicePrivateKey(String vaultId, String devicePrivateKeyBase64) async {
-    _store[vaultId] = devicePrivateKeyBase64;
-  }
-
-  @override
-  Future<String?> readDevicePrivateKey(String vaultId) async {
-    return _store[vaultId];
-  }
-
-  @override
-  Future<bool> hasDevicePrivateKey(String vaultId) async {
-    return _store.containsKey(vaultId);
-  }
-
-  @override
-  Future<void> deleteDevicePrivateKey(String vaultId) async {
-    _store.remove(vaultId);
-  }
-
-  @override
-  Future<void> storeIdentitySeed(String vaultId, String seedBase64Url) async {
-    _store['identity_seed.$vaultId'] = seedBase64Url;
-  }
-
-  @override
-  Future<String?> readIdentitySeed(String vaultId) async {
-    return _store['identity_seed.$vaultId'];
-  }
-
-  @override
-  Future<bool> hasIdentitySeed(String vaultId) async {
-    return _store.containsKey('identity_seed.$vaultId');
-  }
-
-  @override
-  Future<void> storeIdentityPrivateKey(String vaultId, String identityPrivateKeyBase64Url) async {
-    _store['identity_private.$vaultId'] = identityPrivateKeyBase64Url;
-  }
-
-  @override
-  Future<String?> readIdentityPrivateKey(String vaultId) async {
-    return _store['identity_private.$vaultId'];
-  }
-}
+export '../../test/helpers/in_memory_secure_key_store.dart';

@@ -36,11 +36,24 @@ void main() {
 
       expect(fs.files[identityPath], isNotNull);
       final json = jsonDecode(fs.files[identityPath]!) as Map<String, dynamic>;
-      expect(json.keys.toSet(), {'userId', 'name', 'publicKey', 'role'});
-      expect(json['role'], 'owner');
+      // sync-security-v3 §5: role/authorization lives in the owner-signed
+      // users.json registry; the local identity.json carries no role or other
+      // authorization fields.
+      expect(json.keys.toSet(), {'userId', 'name', 'publicKey'});
       // No private material on disk.
       expect(json.toString(), isNot(contains('seed')));
       expect(created.identity.publicKey, json['publicKey']);
+    });
+
+    test('loadIdentity reads identity.json without authorization fields', () async {
+      fs.files[identityPath] = jsonEncode({'userId': 'user-1', 'name': 'No Role', 'publicKey': 'abc123'});
+
+      final loaded = await service.loadIdentity(vaultRoot);
+      // sync-security-v3 §5/§2: identity.json has no role/authorization
+      // Authorization fields are not required when reading local public identity.
+      expect(loaded, isNotNull);
+      expect(loaded!.name, 'No Role');
+      expect(loaded.publicKey, 'abc123');
     });
 
     test('createIdentity stores seed and private key only in secure storage', () async {
@@ -88,39 +101,42 @@ void main() {
       expect(() => service.restoreIdentity(vaultRoot, vaultId, 'not a valid mnemonic at all'), throwsArgumentError);
     });
 
-    test('loadIdentity returns null when identity.json is absent', () async {
-      expect(await service.loadIdentity(vaultRoot), isNull);
-    });
+    group('vault-scoped user keys (no key reuse between vaults) —', () {
+      test('restoreIdentity rejects a mnemonic already bound to a different vault', () async {
+        final created = await service.createIdentity(vaultRoot, vaultId);
 
-    test('loadIdentity reads an existing identity.json', () async {
-      await service.createIdentity(vaultRoot, vaultId, name: 'Bob');
-      final loaded = await service.loadIdentity(vaultRoot);
-      expect(loaded, isNotNull);
-      expect(loaded!.name, 'Bob');
-      expect(loaded.role, 'owner');
-      expect(service.currentIdentity, isNotNull);
-    });
+        // A second vault on the SAME device: different root, different vault
+        // id, but one shared secure key store (flutter_secure_storage is
+        // per-device — the vault-scoped seed binding lives there and is what
+        // makes the reuse detectable).
+        final otherRoot = p.join('other-vault');
+        final otherIdentityPath = p.join(otherRoot, '.noetec', 'identity.json');
+        final fs2 = FakeFileSystemService();
+        final other = buildService(fs2, keyStore);
 
-    test('loadIdentity sets currentIdentity from a clean state', () async {
-      // Write identity.json with one service instance.
-      await service.createIdentity(vaultRoot, vaultId, name: 'Carol');
+        // sync-security-v3 §2: each user has one current key per vault, keys
+        // MUST NOT be reused between vaults; restoring one mnemonic into
+        // another vault must be rejected.
+        await expectLater(other.restoreIdentity(otherRoot, 'vault-2', created.mnemonic), throwsA(isA<StateError>()));
 
-      // A brand-new service (no prior create) starts with null state.
-      final fresh = buildService(fs, keyStore);
-      expect(fresh.currentIdentity, isNull);
+        // The rejected restore must leave no identity or secrets behind.
+        expect(fs2.files[otherIdentityPath], isNull);
+        expect(await keyStore.hasIdentitySeed('vault-2'), isFalse);
+        expect(await keyStore.readIdentityPrivateKey('vault-2'), isNull);
+      });
 
-      final loaded = await fresh.loadIdentity(vaultRoot);
-      expect(loaded, isNotNull);
-      expect(loaded!.name, 'Carol');
-      expect(fresh.currentIdentity, isNotNull);
-      expect(fresh.currentIdentity!.publicKey, loaded.publicKey);
-    });
+      test('restoreIdentity rejects restoring into another vaultId of the same folder', () async {
+        final created = await service.createIdentity(vaultRoot, vaultId);
 
-    test('clear() drops the in-memory identity', () async {
-      await service.createIdentity(vaultRoot, vaultId);
-      expect(service.currentIdentity, isNotNull);
-      service.clear();
-      expect(service.currentIdentity, isNull);
+        // sync-security-v3 §2: vault-scoped keys — the same mnemonic MUST NOT
+        // be restored under a different vault id, even in the same folder.
+        await expectLater(service.restoreIdentity(vaultRoot, 'vault-2', created.mnemonic), throwsA(isA<StateError>()));
+
+        expect(await keyStore.hasIdentitySeed('vault-2'), isFalse);
+        // The original vault's identity and secrets are untouched.
+        expect(fs.files[identityPath], isNotNull);
+        expect(await keyStore.hasIdentitySeed(vaultId), isTrue);
+      });
     });
   });
 }

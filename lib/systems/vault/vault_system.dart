@@ -7,11 +7,11 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:command_it/command_it.dart';
+import 'package:logging/logging.dart';
 import 'package:noetec/entity/vault.dart';
 import 'package:noetec/service/device_service.dart';
 import 'package:noetec/service/file_system_service.dart';
 import 'package:noetec/service/id_service.dart';
-import 'package:noetec/systems/page_system/page_frontmatter_codec.dart';
 import 'package:noetec/systems/vault/closing_event.dart';
 import 'package:noetec/systems/vault/vault_repository.dart';
 import 'package:path/path.dart' as p;
@@ -44,12 +44,14 @@ class InvalidVaultException implements Exception {
 }
 
 class VaultSystem {
-  VaultSystem(this._fileSystem, this._repository, this._ids, this._deviceService);
+  VaultSystem(this._fileSystem, this._repository, this._ids, this._deviceService, {required this.onVaultCreated});
 
   final IFileSystemService _fileSystem;
   final IVaultRepository _repository;
   final IIdService _ids;
   final IDeviceService _deviceService;
+
+  final Logger _log = Logger('VaultSystem');
 
   final currentVault = CustomValueNotifier<VaultEntity?>(null);
   final recentVaults = ListNotifier<VaultEntity>();
@@ -59,6 +61,23 @@ class VaultSystem {
 
   final StreamController<VaultEntity> _vaultCreatedController = StreamController<VaultEntity>.broadcast();
   Stream<VaultEntity> get vaultCreated => _vaultCreatedController.stream;
+
+  /// Owner bootstrap, invoked at the end of vault creation after the new vault
+  /// is open on disk (sync-security-v2 §3.1: vault creation establishes the
+  /// owner user, its vault-specific key, and the owner's initial active device
+  /// as signed bootstrap state). Awaited before the vault is announced as
+  /// created: a vault without an established owner is not a usable v2 vault,
+  /// so a bootstrap failure fails the whole creation command (see
+  /// [_createVault]'s compensation boundary).
+  ///
+  /// Mandatory (not a nullable mutable hook): production must not be able to
+  /// skip the bootstrap. It is wired from the composition root
+  /// (`configure_di`) with a lazy closure over the onboarding service —
+  /// injecting [IOnboardingService] here directly would create a
+  /// VaultSystem ↔ OnboardingService dependency cycle; the closure breaks it
+  /// by resolving onboarding only when a vault is actually created. Unit
+  /// tests pass an explicit no-op callback.
+  final Future<void> Function(VaultEntity vault) onVaultCreated;
 
   late final createVaultCommand = Command.createAsync<({String parentPath, String vaultName}), VaultEntity?>(_createVault, initialValue: null, debugName: 'createVault');
 
@@ -80,10 +99,80 @@ class VaultSystem {
       throw DirectoryAlreadyExistsException(directoryPath);
     }
 
+    // Snapshot in-memory state so a failed creation can be rolled back: the
+    // notifiers must never keep pointing at the removed partial vault.
+    final previousVault = currentVault.value;
+    final previousDevice = _deviceService.currentDevice;
+
+    final VaultEntity vault;
+    try {
+      vault = await _createVaultUpToBootstrap(params, directoryPath);
+    } catch (_) {
+      if (currentVault.value != previousVault) {
+        currentVault.value = previousVault;
+      }
+
+      // Roll back the device only if this call replaced it. Restoring a
+      // previous device re-reads its vault's existing device.json (no writes);
+      // with no previous device, clear() is enough. A restore failure must not
+      // mask the creation error nor skip the directory cleanup below.
+      try {
+        final currentDevice = _deviceService.currentDevice;
+        if (previousDevice == null) {
+          if (currentDevice != null) {
+            _deviceService.clear();
+          }
+        } else if (currentDevice == null || currentDevice.uuid != previousDevice.uuid) {
+          final vault = currentVault.value;
+          if (vault != null) {
+            await _deviceService.ensureDevice(vault.rootPath, vault.id);
+          }
+        }
+      } catch (restoreError, restoreStackTrace) {
+        _log.warning('Failed to restore device state after vault creation error at $directoryPath', restoreError, restoreStackTrace);
+      }
+
+      // Creation failed partway: remove only the directory this call created
+      // so a retry does not trip over a partial vault. The pre-existence
+      // check above guarantees the directory did not exist before this call.
+      try {
+        if (await _fileSystem.directoryExists(directoryPath)) {
+          await _fileSystem.deleteDirectory(directoryPath);
+        }
+      } catch (cleanupError, cleanupStackTrace) {
+        _log.warning('Failed to clean up partial vault directory $directoryPath after creation error', cleanupError, cleanupStackTrace);
+      }
+      rethrow;
+    }
+
+    // Compensation boundary: the vault on disk, the device identity, and the
+    // owner bootstrap are complete — the vault is valid and must not be
+    // destroyed on a bookkeeping failure. Errors from recents sync still
+    // fail the command (the IO error is not hidden), but leave the vault,
+    // notifiers, and on-disk state untouched.
+    await _repository.addToRecent(vault);
+    unawaited(_syncRecentVaults());
+
+    _vaultCreatedController.add(vault);
+
+    return vault;
+  }
+
+  /// Builds the vault up to and including the owner bootstrap, returning the
+  /// established vault. Everything here is inside the compensation boundary of
+  /// [_createVault]: a failure triggers rollback of the partial directory and
+  /// the in-memory state. Once this returns, the vault is valid and
+  /// post-bootstrap failures must not roll anything back.
+  Future<VaultEntity> _createVaultUpToBootstrap(({String parentPath, String vaultName}) params, String directoryPath) async {
     final noetecDir = p.join(directoryPath, '.noetec');
     await _fileSystem.createDirectory(noetecDir);
     await _fileSystem.createDirectory(p.join(directoryPath, 'pages'));
-    await _fileSystem.createDirectory(p.join(directoryPath, '.sync', 'pages'));
+    // The sync v3 layout (STORAGE_REDESIGN_PLAN.md §4): only `.sync` is
+    // shared. There is no `.sync/pages` and no authoritative Markdown: the
+    // welcome page arrives later as a signed journal transaction after the
+    // owner bootstrap (sync v3 runtime bind).
+    await _fileSystem.createDirectory(p.join(directoryPath, '.sync', 'streams'));
+    await _fileSystem.createDirectory(p.join(directoryPath, '.sync', 'blobs', 'sha256'));
 
     final vault = VaultEntity(id: _ids.generateId(), name: params.vaultName, rootPath: directoryPath, createdAt: DateTime.now());
 
@@ -93,13 +182,13 @@ class VaultSystem {
     final content = json.encode(vault.toMap());
     await _fileSystem.writeFile(vaultFile, content);
 
-    await _createWelcomePage(directoryPath);
-
     currentVault.value = vault;
-    await _repository.addToRecent(vault);
-    unawaited(_syncRecentVaults());
 
-    _vaultCreatedController.add(vault);
+    // Establish the owner before the vault is announced as created (§3.1):
+    // a vault without an established owner is not a usable vault. A bootstrap
+    // failure fails the whole creation command. The welcome page is created
+    // by the sync v3 runtime after this bootstrap, through the journal.
+    await onVaultCreated(vault);
 
     return vault;
   }
@@ -112,11 +201,23 @@ class VaultSystem {
     }
 
     final content = await _fileSystem.readFile(vaultFile);
-    final data = json.decode(content) as Map<String, dynamic>;
-    final vault = VaultEntity.fromMap(data);
+    late final VaultEntity vault;
+    try {
+      final data = json.decode(content);
+      if (data is! Map<String, dynamic> || data['id'] is! String || data['name'] is! String || data['rootPath'] is! String || data['createdAt'] is! String) {
+        throw InvalidVaultException(directoryPath);
+      }
+      vault = VaultEntity.fromMap(data);
+    } on FormatException {
+      throw InvalidVaultException(directoryPath);
+    }
 
     await _fileSystem.createDirectory(p.join(directoryPath, 'pages'));
-    await _fileSystem.createDirectory(p.join(directoryPath, '.sync', 'pages'));
+    // The sync v3 shared layout may be missing in a vault whose external
+    // sync has not delivered it yet; the local directories are created (they
+    // are also the publish targets of this device).
+    await _fileSystem.createDirectory(p.join(directoryPath, '.sync', 'streams'));
+    await _fileSystem.createDirectory(p.join(directoryPath, '.sync', 'blobs', 'sha256'));
 
     await _deviceService.ensureDevice(directoryPath, vault.id);
 
@@ -125,21 +226,6 @@ class VaultSystem {
     unawaited(_syncRecentVaults());
 
     return vault;
-  }
-
-  Future<void> _createWelcomePage(String vaultRootPath) async {
-    const welcomeContent =
-        '::: {#welcome-block-01}\n'
-        'Welcome to Noetec! This is your first note. '
-        'Start typing to edit, or create new pages from the panel.\n'
-        ':::\n';
-
-    final hash = PageFrontmatterCodec.computeContentHash(welcomeContent);
-    final frontmatter = PageFrontmatter(id: _ids.generateId(), contentHash: 'sha256:$hash', modified: DateTime.now().toUtc());
-
-    final fileContent = PageFrontmatterCodec.encode(frontmatter, welcomeContent);
-
-    await _fileSystem.writeFile(p.join(vaultRootPath, 'pages', 'welcome.md'), fileContent);
   }
 
   Future<void> _closeVault() async {

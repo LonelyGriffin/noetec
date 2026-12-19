@@ -19,17 +19,18 @@ behavior. ADRs explain the choices without duplicating those requirements.
 
 | ADR | Topic |
 |---|---|
-| [0002](0002-in-band-block-metadata.md) | Block identities and metadata in Markdown comments |
-| [0004](0004-local-first-markdown-file-storage.md) | Local-first Markdown storage, page identity, and own-state checks |
+| [0011](0011-block-centric-json-storage.md) | Block-centric vault, stable identities, occurrences, and JSON page projections |
+| [0014](0014-content-addressed-blobs.md) | Content-addressed immutable whole-file attachments |
+| [0015](0015-local-sqlite-index.md) | Separate local writer state and rebuildable SQLite index |
 
 ### Synchronization, identity, and security
 
 | ADR | Topic |
 |---|---|
-| [0006](0006-sync-crypto-signatures.md) | Ed25519 signatures for OpLog security |
-| [0008](0008-hlc-drift-validation.md) | Rejecting future-dated OpLog entries |
-| [0009](0009-witness-truncation-detection.md) | Witness references and history-truncation detection |
-| [0010](0010-vault-scoped-user-keys-and-device-registry.md) | Vault-scoped user keys, strict device registries, rotation, and witnesses |
+| [0006](0006-sync-crypto-signatures.md) | Ed25519 segment seals |
+| [0008](0008-hlc-drift-validation.md) | Future-dated transaction warnings without history exclusion |
+| [0010](0010-vault-scoped-user-keys-and-device-registry.md) | Vault-scoped user keys, strict device registries, and rotation |
+| [0012](0012-state-based-vault-wide-sync.md) | Vault-wide state-based transactions, segmented streams, and end seals |
 
 ## Reading and adding ADRs
 

@@ -25,7 +25,7 @@ GoRouter createRouter(Listenable vaultListenable) => GoRouter(
   routes: [
     GoRoute(path: '/welcome', builder: (context, state) => const WelcomeScreen()),
     ShellRoute(
-      builder: (context, state, child) => AppShell(child: child),
+      builder: (context, state, _) => const AppShell(),
       routes: [GoRoute(path: '/editor', builder: (context, state) => const EditorScreen())],
     ),
   ],

@@ -169,20 +169,6 @@ class PageSelectionSubsystem {
     );
   }
 
-  void swapSelectionAnchors() {
-    final page = _pageSystem.getActivePage();
-    if (page == null) return;
-
-    final selection = page.selection.value;
-    if (selection is! RangeSelectionEntity) return;
-
-    page.selection.value = RangeSelectionEntity(anchor: selection.extent, extent: selection.anchor);
-  }
-
-  CursorPositionInTextBlock? moveCursorPosition(PageEntity page, CursorPositionInTextBlock cursor, CursorMoveDirection direction) {
-    return _moveCursorPosition(page, cursor, direction);
-  }
-
   CursorPositionInTextBlock? _moveCursorPosition(PageEntity page, CursorPositionInTextBlock cursor, CursorMoveDirection direction) {
     final block = page.getBlockById(cursor.blockId);
     if (block is! TextBlockEntity) return null;

@@ -29,17 +29,17 @@ class ClipboardInputHandler {
   }
 
   void handleCopy() {
-    final markdown = _pageSystem.clipboard.copy();
-    if (markdown == null) return;
+    final text = _pageSystem.clipboard.extractSelectionText();
+    if (text == null) return;
 
-    Clipboard.setData(ClipboardData(text: markdown));
+    Clipboard.setData(ClipboardData(text: text));
   }
 
   void handleCut() {
-    final markdown = _pageSystem.clipboard.getCutMarkdown();
-    if (markdown == null) return;
+    final text = _pageSystem.clipboard.extractSelectionText();
+    if (text == null) return;
 
-    Clipboard.setData(ClipboardData(text: markdown));
+    Clipboard.setData(ClipboardData(text: text));
 
     _pageSystem.editing.deleteSelection();
 

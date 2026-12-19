@@ -9,10 +9,11 @@ import 'package:noetec/service/device_service.dart';
 import 'package:noetec/service/hlc_service.dart';
 import 'package:noetec/service/id_service.dart';
 import 'package:noetec/service/onboarding_service.dart';
-import 'package:noetec/service/user_device_controller.dart';
+import 'package:noetec/service/trust_store.dart';
 import 'package:noetec/service/user_service.dart';
-import 'package:noetec/systems/sync_system/registry/registry_service.dart';
-import 'package:noetec/systems/sync_system/registry/registry_signing.dart';
+import 'package:noetec/systems/registry_system/registry_service.dart';
+import 'package:noetec/systems/registry_system/registry_signing.dart';
+import 'package:noetec/systems/user_device_system/user_device_controller.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
 import 'package:path/path.dart' as p;
 
@@ -21,6 +22,19 @@ import 'test_fakes.dart';
 /// A [FakeFileSystemService] with a working rename (the registry service's
 /// atomic write relies on `.tmp` → canonical renames).
 class UserDeviceTestFs extends FakeFileSystemService {
+  /// Test hook: when non-null, writeFile throws [StateError] for matching
+  /// paths — fault injection for the failure-compensation tests.
+  bool Function(String path)? failWritesWhere;
+
+  @override
+  Future<void> writeFile(String path, String content) async {
+    final predicate = failWritesWhere;
+    if (predicate != null && predicate(path)) {
+      throw StateError('injected write failure for $path');
+    }
+    await super.writeFile(path, content);
+  }
+
   @override
   Future<void> renameFileOrDirectory(String oldPath, String newPath) async {
     final content = files.remove(oldPath);
@@ -46,6 +60,7 @@ final class UserDeviceHarness {
     required this.onboarding,
     required this.controller,
     required this.signing,
+    required this.trustStore,
   });
 
   final UserDeviceTestFs fs;
@@ -57,6 +72,7 @@ final class UserDeviceHarness {
   final OnboardingServiceImpl onboarding;
   final UserDeviceController controller;
   final RegistrySigning signing;
+  final TrustStoreImpl trustStore;
 
   static final String root = p.join('vault');
   static const String vaultId = 'v1';
@@ -87,11 +103,12 @@ Future<UserDeviceHarness> buildUserDeviceHarness() async {
   final crypto = CryptoServiceImpl();
   final signing = RegistrySigning(crypto);
 
-  final deviceService = DeviceServiceImpl(fs, idService, crypto, keyStore);
+  final deviceService = DeviceServiceImpl(fs, idService);
   final userService = UserServiceImpl(fs, idService, crypto, keyStore);
-  final vault = VaultSystem(fs, FakeVaultRepository(), idService, deviceService);
+  final vault = VaultSystem(fs, FakeVaultRepository(), idService, deviceService, onVaultCreated: (_) async {});
   final hlc = HlcService(vault, deviceService);
-  final registry = RegistryServiceImpl(fileSystem: fs, hlcService: hlc, crypto: crypto, secureKeyStore: keyStore, vaultSystem: vault);
+  final trustStore = TrustStoreImpl(fs);
+  final registry = RegistryServiceImpl(fileSystem: fs, hlcService: hlc, crypto: crypto, userService: userService, vaultSystem: vault, trustStore: trustStore);
   final onboarding = OnboardingServiceImpl(
     fileSystem: fs,
     deviceService: deviceService,
@@ -100,6 +117,8 @@ Future<UserDeviceHarness> buildUserDeviceHarness() async {
     crypto: crypto,
     idService: idService,
     vaultSystem: vault,
+    secureKeyStore: keyStore,
+    trustStore: trustStore,
   );
   final controller = UserDeviceController(
     vaultSystem: vault,
@@ -108,6 +127,7 @@ Future<UserDeviceHarness> buildUserDeviceHarness() async {
     registry: registry,
     onboarding: onboarding,
     secureKeyStore: keyStore,
+    fileSystem: fs,
   );
 
   // "Open" the vault the way VaultSystem does: the device is guaranteed
@@ -125,6 +145,7 @@ Future<UserDeviceHarness> buildUserDeviceHarness() async {
     onboarding: onboarding,
     controller: controller,
     signing: signing,
+    trustStore: trustStore,
   );
   _harnessesToDispose.add(harness);
   return harness;
@@ -168,6 +189,5 @@ Future<UserDeviceHarness> buildFreshDeviceOf(UserDeviceHarness onboarded, String
   b.fs.files.remove(p.join(UserDeviceHarness.root, '.noetec', 'identity.json'));
   b.fs.files.remove(p.join(UserDeviceHarness.root, '.noetec', 'device.json'));
   b.deviceService.clear();
-  await b.keyStore.deleteDevicePrivateKey(UserDeviceHarness.vaultId);
   return b;
 }

@@ -50,10 +50,9 @@ final class IdentityKeyPair {
 }
 
 abstract interface class ICryptoService {
-  /// Generates a fresh Ed25519 device key pair.
-  ///
-  /// Both keys are base64url-encoded (no padding), per docs/archive/contracts/sync-security.md §2.1.
-  Future<({String publicKeyBase64Url, String privateKeyBase64Url})> generateDeviceKeyPair();
+  /// Generates a fresh random Ed25519 key pair. Both keys use Base64url
+  /// without padding (RFC 4648 §5).
+  Future<({String publicKeyBase64Url, String privateKeyBase64Url})> generateEd25519KeyPair();
 
   /// Derives the Ed25519 identity key pair deterministically from a 32-byte
   /// entropy seed (ADR-0007 §1).
@@ -85,7 +84,7 @@ class CryptoServiceImpl implements ICryptoService {
   final Ed25519 _algorithm = Ed25519();
 
   @override
-  Future<({String publicKeyBase64Url, String privateKeyBase64Url})> generateDeviceKeyPair() async {
+  Future<({String publicKeyBase64Url, String privateKeyBase64Url})> generateEd25519KeyPair() async {
     final keyPair = await _algorithm.newKeyPair();
     final publicKey = await keyPair.extractPublicKey();
 

@@ -13,16 +13,16 @@ void main() {
     final root = style == p.Style.windows ? r'C:\vault with spaces' : '/vault with spaces';
     group('$style document paths', () {
       test('canonical nested document resolves to a native path and back', () {
-        const document = 'pages/notes/идея.md';
+        const document = 'pages/notes/идея.noetec.json';
         final native = resolveDocumentPath(root, document, context: paths);
-        expect(native, paths.join(root, 'pages', 'notes', 'идея.md'));
+        expect(native, paths.join(root, 'pages', 'notes', 'идея.noetec.json'));
         expect(relativeDocumentPath(native, from: root, context: paths), document);
       });
 
-      test('WAL and oplog directory round trips retain canonical paths', () {
-        for (final base in [paths.join(root, '.noetec', 'wal'), paths.join(root, '.sync')]) {
-          final native = resolveDocumentPath(base, 'pages/nested/note.md', context: paths);
-          expect(relativeDocumentPath(native, from: base, context: paths), 'pages/nested/note.md');
+      test('stream and local-state directory round trips retain canonical paths', () {
+        for (final base in [paths.join(root, '.noetec'), paths.join(root, '.sync', 'streams')]) {
+          final native = resolveDocumentPath(base, 'pages/nested/note.noetec.json', context: paths);
+          expect(relativeDocumentPath(native, from: base, context: paths), 'pages/nested/note.noetec.json');
         }
       });
     });

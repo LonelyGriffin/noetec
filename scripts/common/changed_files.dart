@@ -34,5 +34,5 @@ List<String> fetchChangedSourceFiles({List<String> prefixes = const ['lib/', 'sc
     changedFiles.addAll((untrackedResult.stdout as String).split('\n').where((file) => file.isNotEmpty).where((file) => prefixes.any((prefix) => file.startsWith(prefix))));
   }
 
-  return changedFiles.toList();
+  return changedFiles.where((file) => File(file).existsSync()).toList();
 }

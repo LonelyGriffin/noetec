@@ -11,21 +11,15 @@ import 'package:noetec/view/widgets/content_panel/pages_panel.dart';
 import 'package:noetec/view/widgets/content_panel/settings_panel.dart';
 
 class ContentPanel extends StatelessWidget {
-  const ContentPanel({super.key, required this.activePanel, required this.isCollapsed});
+  const ContentPanel({super.key, required this.activePanel});
 
   static const double width = 280;
 
   final RailPanel activePanel;
-  final bool isCollapsed;
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 200),
-      curve: Curves.easeInOut,
-      width: isCollapsed ? 0 : width,
-      child: isCollapsed ? const SizedBox.shrink() : _panelFor(activePanel),
-    );
+    return SizedBox(width: width, child: _panelFor(activePanel));
   }
 
   Widget _panelFor(RailPanel panel) {

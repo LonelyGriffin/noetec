@@ -7,9 +7,47 @@ in `docs/specs/`; formats and protocols live in `docs/contracts/`. Accepted
 requirements govern their stated scope; this map only points at them. See
 [the documentation index](README.md) for document status and boundaries.
 
-Noetec is a **local-first, block-based note editor** built in Flutter/Dart. Notes
-are plain Markdown files with YAML frontmatter in a vault on disk; the editor
-operates on a typed in-memory block tree and serializes back to Markdown.
+Noetec is a **local-first, block-based note editor** built in Flutter/Dart.
+
+## Storage architecture
+
+The current architecture is a block-centric vault with canonical JSON page projections,
+vault-wide state-based transactions, per-device segmented streams with end seals,
+content-addressed attachments, separate irreplaceable local writer state, and a
+rebuildable SQLite index. Witnesses, checkpoints, and shared SQLite are not part
+of the current version. Any future checkpoint mechanism must remain a replay
+optimization and requires a separate design. The implementation history is in
+[STORAGE_REDESIGN_PLAN.md](../STORAGE_REDESIGN_PLAN.md).
+
+Target requirements are separated by responsibility:
+
+- [ADR-0011](decisions/0011-block-centric-json-storage.md) and
+  [JSON page v4](contracts/page-file-format-v4.md) define document identity and
+  readable projections.
+- [ADR-0012](decisions/0012-state-based-vault-wide-sync.md) and
+  [sync transactions v3](contracts/sync-transactions-v3.md) define saved history.
+- [Sync security v3](contracts/sync-security-v3.md) defines user keys, registries,
+  signatures, and the explicit freshness limitation.
+- [Content-addressed blobs v1](contracts/content-addressed-blobs-v1.md) and
+  [ADR-0015](decisions/0015-local-sqlite-index.md) define attachments and derived
+  local indexing.
+
+These systems ARE the current code: stage 7 of the plan switched production to
+them for new vaults. Markdown v3, per-page OpLog, witnesses, and the v2 sync
+pipeline were removed; there is no migration path and no dual
+Markdown/JSON authority.
+
+## Current codebase map
+
+The production pipeline is block-centric JSON v4 end to end: the editor works on
+a typed in-memory block tree; saves become vault-wide state-based transactions in
+the signed journal; JSON page projections and the SQLite index are derived from
+the journal and rebuilt after every restart (warm restarts reuse the compact
+merge-state cache in the index and replay only the verified heads and tails —
+see §11 of the sync contract). The authoritative formats are
+[JSON page v4](contracts/page-file-format-v4.md) and
+[sync transactions v3](contracts/sync-transactions-v3.md); security follows
+[sync security v3](contracts/sync-security-v3.md).
 
 ## Directory layout
 
@@ -25,12 +63,13 @@ lib/
 │   ├── vault.dart            VaultEntity
 │   ├── hlc.dart              Hlc — hybrid logical clock for causal ordering
 │   ├── page/                 Page, blocks, text segments, selection, edit actions
+│   │   ├── schema/           Shared block schema: PageDocument/PageBlock/InlineValue/BlobReference
+│   ├── sync_tx/              Sync v3 identities, transaction envelope, changes, order keys, codecs
 │   ├── device/               DeviceIdentity
 │   └── user/                 UserIdentity
 ├── service/                  Infrastructure + domain-adjacent services (interfaces)
 ├── systems/                  Feature systems (the meat — see Systems below)
-├── view/                     Widgets. Thin; watch notifiers, never mutate state
-└── (generated *.g.dart)      build_runner output — never hand-edited
+└── view/                     Widgets. Thin; watch notifiers, never mutate state
 ```
 
 ## The Flux loop (ADR-0001)
@@ -95,82 +134,219 @@ The root of the domain. `VaultSystem` owns the current vault
 (create/open/close). It reads/writes the vault manifest (`.noetec/vault.json`),
 creates the vault directory skeleton, and emits `ClosingEvent` / `vaultCreated`
 streams that other systems subscribe to. `VaultRepositoryImpl` (`IVaultRepository`)
-persists the recent-vaults list via `ISettingsService`.
+persists the recent-vaults list via `ISettingsService`. Vault creation awaits a
+mandatory owner-bootstrap callback supplied by the composition root. Failures
+before owner bootstrap completion roll back the partial directory and in-memory
+vault/device state; failures after bootstrap cannot delete the valid vault.
 
-Related (in `lib/service/`): `VaultFileService` (list/create/rename/delete page
-files), `RenameController` (multi-phase rename), `PageFileNameSanitizer`.
+Related (in `lib/service/`): `VaultFileService` (lists the page v4
+projections for the pages panel; page creation and rename are journal
+transactions through `SyncV3System`), `PageV4FileName`
+(`<safeTitle>.<pageId>.noetec.json`), `PageFileNameSanitizer`.
+`RenameController` (multi-phase rename) lives in this system as
+`lib/systems/vault/rename_controller.dart`. The sync v3 layout
+(`.sync/streams`, `.sync/blobs/sha256`) is created at vault open; the
+fresh-vault welcome page is written by `SyncV3System` as a signed journal
+transaction after the owner bootstrap, never by VaultSystem.
 
 ### Page — `lib/systems/page_system/`
 
-The in-memory document model. `PageSystem` holds the open pages
-(`openPages: Map<String, PageEntity>`), the active page (`activePageId`), and an
-`openPagesVersion` counter the editor watches for rebuilds. It loads pages from
-Markdown (via `MarkdownSystem` + `PageFrontmatterCodec`) and saves them back,
-and it persists the session (`.noetec/session.json`).
+The in-memory document model over the JSON v4 projection.
+`PageSystem` holds the open pages (`openPages: Map<String, PageEntity>`), the
+active page (`activePageId`), and an `openPagesVersion` counter the editor
+watches for rebuilds. It loads pages ONLY as strict canonical page v4 files
+(`<safeTitle>.<pageId>.noetec.json` via `PageV4Codec`); the page root block lives
+in the envelope (`id` + `props`, e.g. `title`) and never in `blocks`. There is
+no Markdown input path: projections are derived and rewritten by the storage
+runtime — an externally modified but VALID projection is backed up under the
+local `.noetec/backups/` and rebuilt from merge-state; an INVALID one stops
+the rebuild with an explicit recovery surface and the file is preserved. The
+session persists at `.noetec/session.json`. Awaits the storage runtime
+(`SyncV3System.ready`) before page IO so branch recovery and projections are in
+place.
 
 Three subsystems hang off it, created in its constructor:
 - `editing` (`PageEditingSubsystem`) — applies text edits to the block tree and
-  emits `PageEditAction`s.
+  emits `PageEditAction`s. IDs for created blocks (split, paste) are generated
+  ONCE at dispatch time and carried in the action data, so replay is
+  deterministic.
 - `selection` (`PageSelectionSubsystem`) — cursor/range selection state.
-- `clipboard` (`PageClipboardSubsystem`) — copy/cut/paste in block form.
+- `clipboard` (`PageClipboardSubsystem`) — plain-text copy/cut/paste in block
+  form.
 
 `PageActionDispatcher` fans each `PageEditAction` out to listeners (notably
 `PersistenceSystem`). See also the entities `PageEntity`, `BlockEntity`,
-`TextBlockEntity`, `SelectionEntity`, `PageEditAction` under `lib/entity/page/`.
-
-### OpLog — `lib/systems/oplog_system/`
-
-Append-only operation log that records every edit and save per page, giving sync
-a replayable, verifiable history. `OpLogSystem` coordinates the pipeline:
-- `oplog_models.dart` — `BlockOp`/`FileOp` operations and `OpLogEntry`.
-- `oplog_dag.dart` — `OpLogDag` tracks the causal graph topology.
-- `block_diff_engine.dart` / `state_reconstruction_engine.dart` — diff and
-  rebuild block state from entries.
-- `oplog_writer.dart` / `oplog_reader.dart` / `oplog_serializer.dart` — persistence.
-- `oplog_signer.dart` / `oplog_verifier.dart` — Ed25519 signing/verification of
-  entries (ADR-0006), using `ICryptoService` + `ISecureKeyStore`.
-
-Timestamps use `HlcService` (hybrid logical clocks) for causally-consistent
-ordering without wall-clock trust. See the archived
-[sync security contract](archive/contracts/sync-security.md); the current target
-is the draft [sync security v2](contracts/sync-security-v2.md).
+`TextBlockEntity`, `SelectionEntity`, `PageEditAction` under `lib/entity/page/`,
+and the shared block schema (`PageDocument`/`PageBlock`/`InlineValue`/
+`BlobReference`) under `lib/entity/page/schema/`.
 
 ### Persistence — `lib/systems/persistence_system/`
 
-Turns edits into durable files. `PersistenceSystem` listens to
-`PageActionDispatcher`, buffers edits in the write-ahead log (`WalService`), and
-tracks per-page save state (`clean`/`dirty`/`saving`/`error` notifiers consumed
-by the editor tab bar). The save flow: append to WAL → flush → `PageSystem.savePage`
-(write Markdown) → `OpLogSystem.recordSave` → clear WAL. `CrashRecoveryService`
-+ `WalActionSerializer` replay uncommitted actions after a crash so no edit is
-lost.
+The save-pipeline facade (STORAGE_REDESIGN_PLAN §12). `PersistenceSystem`
+listens to `PageActionDispatcher` and turns edits into a durable **unsaved
+branch** per page: the full editor state above the original `BlockSaveBase` is
+snapshotted into an `UnsavedEditorBranch` and persisted (debounced) as a
+`BranchWalRecord` in the writer-state database. Incoming remote changes never
+rebase the branch — the base versions stay attached to what the editor started
+from. `savePage`/`saveAll` build ONE vault-wide `SyncTransaction` through
+`SaveTransactionBuilder` (changed fields only, created IDs, top-level deleted
+roots with their full descendant sets, placements/order keys) and hand it to
+`SyncV3System.publishSave`. Block wire types and ref/blob/unknown inlines
+round-trip through the model untouched, so an unrelated text edit never
+retypes a block or drops typed fields.
 
-### Sync — `lib/systems/sync_system/`
+The save carries a **snapshot boundary**: edits dispatched while the save is
+in flight are not part of the transaction. After `markComplete` each saved
+page re-bases on the merged state; a page with no remaining edits gets its
+durable branch REMOVED (a restart replays nothing and looks clean), while
+during-save edits stay dirty with their only durable copy in the branch WAL.
+The next save bases them on the new state, so no false conflict with our own
+just-saved values arises.
 
-Reconciles the local OpLog with changes from other devices/files (`.sync/`).
-`SyncSystem` watches the vault, then runs a merge:
-- `SyncWatcher` — observes incoming sync changes.
-- `VaultWatcher` — observes external edits to vault files.
-- `MergeEngine` / `MergeApplier` — compute and apply merges.
-- `ConflictResolver` / `ConflictStore` — detect, persist, and resolve conflicts.
-- `ExternalEditHandler` — folds externally-made edits back into the OpLog.
+Per-page `clean`/`dirty`/`saving`/`error` notifiers feed the editor tab bar. A
+save is reported clean only after the full §12 chain completed; anything
+earlier is recovery pending, never an ordinary success. Branch recovery runs
+inside `PageSystem.loadPage` before `pageOpened`: the restored record replays
+onto the saved model (state-based, byte-deterministic — no action replay, no
+random IDs), including deletions derived from the base-current diff so deleted
+blocks stay deleted. A corrupted branch record blocks saves with an explicit
+banner action that stops protecting the blocked state while leaving its
+durable rows intact.
 
-State surfaces as `SyncStatus` and per-document `DocumentSyncState`. Deep rules
-for the implemented model live in the archived
-[sync security contract](archive/contracts/sync-security.md) and
-[archived identity decision](archive/decisions/0007-user-device-identity-and-registry.md);
-[ADR-0010](decisions/0010-vault-scoped-user-keys-and-device-registry.md) records
-the current architectural direction.
+### Registry — `lib/systems/registry_system/`
 
-### Markdown — `lib/systems/markdown_system/`
+The vault's security/identity registry: the owner-signed user registry
+(`.sync/users.json`) and the per-user device registries
+(`.sync/devices/<userId>.json`), with their signing, reconciliation, and
+snapshot models (`registry_signing.dart`, `registry_reconciler.dart`,
+`registry_record.dart`, `registry_models.dart`). `RegistryServiceImpl`
+(`IRegistryService`) is a **standalone security/identity component**, consumed
+by Onboarding (owner bootstrap, invitations), the sync v3 pipeline (the
+authorization gate), and the writer-state recovery — not a detail nested inside
+Sync. The local operator identity itself stays with `IUserService`
+(`.noetec/identity.json`, ADR-0007/ADR-0010): the registry authorizes streams,
+it does not own local identity state. See
+[ADR-0010](decisions/0010-vault-scoped-user-keys-and-device-registry.md).
 
-The boundary between the block tree and the Markdown file format.
-`MarkdownSystem` exposes `parseMarkdown` (text → `TextBlockEntity` list) and
-`serializeBlocks` (blocks → text), built on the `markdown` package. A custom
-`FencedDirectiveSyntax` (`markdown_parser.dart`) handles `::: {#id}` fenced
-directives that carry block IDs. The format implemented today is
-[version 1](archive/contracts/page-file-format.md); the accepted contract is
-[version 3](contracts/page-file-format-v3.md).
+### Sync v3 — `lib/systems/sync_v3_system/`
+
+The vault storage runtime and the production composition of the stage 1–6
+components (STORAGE_REDESIGN_PLAN этап 7). `SyncV3System` binds to the open vault:
+- Writer state: `.noetec/state.sqlite` via `WriterStateStore`
+  (`persistence_system/v3/`) — irreplaceable local state (own seq/head, durable
+  outbox, active-segment bytes, unsaved-branch WAL). Missing/unusable state
+  NEVER silently recreates: the bind stops with an explicit recovery surface;
+  the only legal continuation is `recoverLostWriterState` (a NEW device identity
+  via `IDeviceService.resetDeviceIdentity` + `IRegistryService.addDevice` and a
+  new stream from seq 1, §10).
+- Journal publication (`OwnerJournalWriter`): appends transactions to the own
+  active segment, atomically publishes (temp+rename), repairs a torn active
+  file by deterministic reseal from the durable outbox (§9.1).
+- Startup state (`SyncV3System._bindLocked`): the cached verification
+  positions seed the tracker (rollback/fork protection). With a consistent
+  compact merge-state cache in the index (§11 warm restart), only the cached
+  heads and the bytes at/above the cached frontiers are verified and merged
+  incrementally — sealed history below a cached head is never read; any
+  inconsistency (corrupt/foreign cache, schema mismatch, missing or
+  contradicting head bytes) fails closed to the cold path. Cold start
+  (`SyncStateRebuilder.materialize`) rebuilds the FULL accepted history of
+  every locally delivered stream into the empty merge-state — fresh devices
+  and cache resets alike; history the cached positions already cover is
+  replayed, never filtered out, while forks still suspend the stream and
+  gaps/invalid bytes are reported and skipped. Live rounds remain incremental
+  (`SyncPipeline.syncOnce`): only newly verified suffixes merge and advance
+  the positions.
+- Save pipeline (`publishSave`, §12): outbox record + own-head advance (one SQL
+  transaction) → required CAS blobs (`BlobPublicationCoordinator`) → journal
+  append + seal → merge/index → canonical JSON v4 projections
+  (`PageProjectionWriter` + `ProjectionRebuilder`) → `markComplete`. A crash
+  after the journal leaves recovery pending; the next bind continues the exact
+  stage chain from `pendingPublications()` / `activeSegmentEntries()`. Causal
+  parents include the own predecessor plus every transaction that contributed
+  a base version, so saves over remotely received state verify as causal.
+  Projections follow §6 external-version semantics (backup under local
+  `.noetec/backups/` before replacing a valid-but-external file; an invalid
+  file stops the stage chain with an explicit recovery surface), and provably
+  retired page roots get their projections removed so deleted pages do not
+  resurrect.
+- Sync rounds (`runSyncRound`): `SyncPipeline` over `FileSyncTransport`
+  reading the shared `.sync` area (Dropbox-model: the vault's `.sync` is the
+  shared folder), `FileSyncRegistriesProvider` for per-round authorization,
+  `BlobStore` for content-addressed attachments. Watcher events come from
+  `IndexSystem.journalEvents` (the sync v3 watcher). Rounds apply verified
+  bytes to merge-state, update index/projections, and refresh open CLEAN pages
+  — dirty pages are never rebased. A round reads segments through the SAME
+  cached-frontier filter as the warm bind (`filterSegmentsAtOrAboveFrontier`
+  in `sync_discovery.dart`): sealed files below a cached head are never
+  fetched, the cached head (any role) and newer segments are verified, and
+  streams without a cached position are read in full — one shared rule, and
+  the single `VerifiedStreamReader` still makes every fork/finalization
+  decision. Conflicts (field/structural/identity) surface on notifiers;
+  `resolveFieldConflict` / `resolveStructuralConflict` publish the explicit
+  user resolution (§5.1, §7) which other devices accept through the ordinary
+  merge. Page creation, rename (title is a versioned root-block property), and
+  the fresh-vault welcome page are ordinary signed transactions — never
+  authoritative direct file writes.
+
+The stage 1–6 building blocks live beside it: `save_transaction_builder.dart`
+(`BlockSaveBase`/`SaveTransactionBuilder`/`UnsavedEditorBranch`/`CopyIdAssignment`),
+`merge_engine.dart` / `merge_state.dart`, `sync_pipeline.dart` /
+`sync_transport.dart` / `sync_discovery.dart`, `blob_store.dart` /
+`blob_sync.dart` / `blob_publication.dart`, and `sync_rebuild.dart`
+(`SyncStateRebuilder`, `ProjectionRebuilder`).
+
+Merge-state is **compact working state, not a second history** (simplification
+этап 4): the verified journal remains the only full history. `MergeState`
+keeps current values and heads (the only records whose values are ever read),
+creation records, placement (including the tiny covered placement versions
+the structural display fallbacks read), schemas/equivalence, tombstones, and
+stream frontiers; covered field versions keep causal metadata only
+(`ValueVersionId`, base, policy — an explicit `evicted` marker in the
+canonical snapshot, never a stand-in value); applied transactions are
+`AppliedTransactionSummary` records (stream/seq/HLC/parents/change count and a
+content hash for fork detection — never the changes). Classification
+(fast-forward/stale/concurrent/LWW/equivalence/resolutions, stream
+predecessor, idempotent re-delivery) is base/DAG-based and never reads an
+evicted value or the journal. The metadata DAG still grows with history — the
+compaction bounds value payloads and full transactions, not causality.
+
+### Stream v3 — `lib/systems/stream_v3_system/`
+
+The segment layer of the journal. `SegmentOwnerWriter` builds the exact file
+bytes: appending a transaction logically replaces the old active seal, and
+finalization produces THE SAME bytes and signature (active→sealed is a
+publication/rename step, never a re-sign). `OwnerJournalWriter` (sync_v3)
+publishes those bytes atomically and republishes the exact covered prefix from
+the durable outbox after a torn write. The stored seal is minimal —
+`kind`/`format`/`version`/`signature` — and the Ed25519 signature covers
+`UTF8("noetec.segment.v3\0") || exact transaction prefix bytes`, so any byte or
+Unicode-normalization change invalidates it. `SegmentCodec` is ONLY a strict
+parser plus signature verifier (never a classifier). The SINGLE
+`VerifiedStreamReader` classifies verified segments — growth, sealed spanning
+finalization, twins, stale, gap, fork — for the incremental pipeline, the state
+rebuilder, AND the bind-time materialization; `StreamPositionTracker` is only
+the position/suspension store (no hash chain, no raw file-hash identity).
+`hlc_drift.dart` reports drift warnings without touching merge.
+
+### Index — `lib/systems/index_system/`
+
+The derived-index system (ADR-0015): `.noetec/cache/index.sqlite` on a worker
+isolate (inline runner in tests), fully rebuildable from the journal. Owns the
+`SyncV3Watcher` (create/change/delete/rename with content revisions; the old
+Markdown-oriented `VaultWatcher` is gone) and caches remote verification
+positions (`positions()` / `savePositions`) so stale deliveries can never roll
+accepted state back across restarts. The normalized `merge_state_*` tables are
+the compact warm-restart cache (one independently hash-verified row per current
+block, plus schema/frontier meta rows — current heads and positions, never
+journal history). Hot mutations go through the INCREMENTAL apply
+(`IndexSystem.applyTransactions` ← `SyncV3System.publishSave` and sync rounds):
+only the affected blocks' derived rows and touched cache rows are rewritten, and
+the advanced stream positions commit in the same SQL transaction; full rebuilds
+remain for cold bind/recovery/gap-heal, while a validated cache hit applies only
+its caught-up tail incrementally. Historical versions and summaries are read
+addressably from the signed journal on demand. A missing/corrupt/inconsistent
+cache simply sends the next bind down the cold full-replay path. Exposes queries
+(backlinks, search, block query, calendar, occurrences).
 
 ### User Input — `lib/systems/user_input_system/`
 
@@ -185,6 +361,16 @@ Translates platform input events into document edits and selection changes.
 All four ultimately drive `PageEditingSubsystem` (and the selection/clipboard
 subsystems) on `PageSystem`.
 
+### User Device — `lib/systems/user_device_system/`
+
+`UserDeviceController` (NOET-33) owns the reactive user & device state for the
+active vault (`state: CustomValueNotifier<UserDeviceSnapshot?>`) and exposes
+the user-facing management operations (invitations, revoke, device rename,
+identity restore, seed display) as `Command`s backed by `IUserService`,
+`IDeviceService`, `IRegistryService`, `IOnboardingService`, and
+`ISecureKeyStore`. It is an application/system controller: widgets call its
+commands and watch its notifiers directly — there is no ViewModel layer.
+
 ## Entities — `lib/entity/`
 
 Pure data, no Flutter UI and no service dependencies:
@@ -197,9 +383,12 @@ Pure data, no Flutter UI and no service dependencies:
 | `BlockEntity` / `TextBlockEntity` | `page/block/` | typed block tree (`id`, `parentId`, `children`, `segments`) |
 | `TextSegment` (+ `FormattedSegment`, `LinkSegment`) | `page/block/text/` | styled text runs within a block |
 | `SelectionEntity` (+ `NoSelection`, `SingleCursor`, `Range`) | `page/selection.dart` | cursor / range state |
-| `PageEditAction` (sealed) | `page/page_edit_action.dart` | the edit operations the editor emits |
-| `DeviceIdentity` | `device/` | device key + id (implemented model; archived ADR-0007) |
-| `UserIdentity` | `user/` | user identity (implemented model; archived ADR-0007) |
+| `PageEditAction` (sealed) | `page/page_edit_action.dart` | the edit operations the editor emits (split carries the created block id) |
+| `PageDocument` / `PageBlock` / `InlineValue` / `BlobReference` | `page/schema/` | the shared block schema of the v4 projection and the sync payload |
+| `StreamId` / `TransactionId` / `ValueVersionId` | `sync_tx/sync_identities.dart` | canonical sync v3 identities |
+| `SyncTransaction` + `TxChange` family | `sync_tx/transaction.dart` | the vault-wide save envelope and change model |
+| `DeviceIdentity` | `device/` | local device record: deviceId + metadata only, no key material (sync-security-v3 §2) |
+| `UserIdentity` | `user/` | local vault-scoped user identity: `userId`/`name`/`publicKey` only; authorization lives in `users.json` (sync-security-v3 §5) |
 
 ## Services — `lib/service/`
 
@@ -213,11 +402,14 @@ Interface + implementation pairs that systems depend on through DI:
 | `ICryptoService` | `CryptoServiceImpl` | signing/hashing primitives |
 | `IIdService` | `IdService` | ID generation |
 | `IDeviceService` | `DeviceServiceImpl` | device identity & attribution |
-| `IUserService` | `UserServiceImpl` | user identity |
+| `IUserService` | `UserServiceImpl` | single owner of `identity.json`, vault-scoped identity and private-key access |
 | `ITrustStore` | `TrustStoreImpl` | trust decisions (TOFU, pinned) |
 
-Also: `HlcService` (HLC generation), `VaultFileService`, `RenameController`,
-`PageFileNameSanitizer`.
+Also: `HlcService` (HLC generation), `VaultFileService` (pages panel over the
+v4 projections), `PageV4FileName`, `PageFileNameSanitizer`, `canonical_json` /
+`strict_json` / `json_values` (canonical wire JSON), `per_vault_lock`. The sync
+v3 seal signs exact covered bytes (sync-security-v3 §4.2), so no NFC
+normalization module exists anywhere in the signing path.
 
 ## View — `lib/view/`
 
