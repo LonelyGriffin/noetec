@@ -39,7 +39,7 @@ final class _PropDeleted {
 
 /// Validates a rich-text content value: `null` (absent) or an array of typed
 /// inline objects from the shared block/inline schema — every element is an
-/// object with a non-empty string `type` (docs/contracts/page-file-format-v4.md §5).
+/// object with a non-empty string `type`.
 void validateContentValue(Object? value, String what) {
   if (value == null) {
     return;

@@ -4,19 +4,15 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Typed blob references in the shared block/inline schema
-// (docs/contracts/content-addressed-blobs-v1.md §1, §3, §7;
-// docs/contracts/page-file-format-v4.md §5): identity is (algorithm, hash)
-// only, metadata is never identity, unknown members survive a read/write
-// cycle, malformed references are rejected rather than guessed, and media
+// (docs/contracts/content-addressed-blobs-v1.md §1, §3, §7): identity is
+// (algorithm, hash) only, metadata is never identity, unknown members survive a
+// read/write cycle, malformed references are rejected rather than guessed, and media
 // keeps its `blob` type instead of degrading to plain text.
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/entity/page/schema/blob_reference.dart';
 import 'package:noetec/entity/page/schema/inline_value.dart';
-import 'package:noetec/entity/page/schema/page_block.dart';
-import 'package:noetec/entity/page/schema/page_document.dart';
-import 'package:noetec/systems/page_system/page_v4_codec.dart';
 
 String sha256HexOf(List<int> bytes) => sha256.convert(bytes).toString();
 
@@ -94,14 +90,14 @@ void main() {
       expect(encoded['preview'], {'w': 100});
       expect(encoded['tag'], 'x');
 
-      // mime/name absence stays absence through a cycle (§3.2 of page-file-format-v4).
+      // mime/name absence stays absence through a cycle.
       final bare = BlobReference.fromJson({'algorithm': 'sha256', 'hash': json['hash'], 'size': 1});
       expect(bare.toJson().containsKey('mime'), isFalse);
       expect(bare.toJson().containsKey('name'), isFalse);
     });
   });
 
-  group('inline codec integration (page-file-format-v4 §5)', () {
+  group('inline codec integration', () {
     test('InlineValue.blob keeps the blob type and carries the reference fields', () {
       final reference = referenceFor([1, 2, 3], mime: 'image/png', name: 'diagram.png');
       final inline = InlineValue.blob(reference, extra: {'caption': 'fig 1'});
@@ -130,56 +126,6 @@ void main() {
       expect(inline.fields['caption'], 'ok');
       expect(inline.fields['unknown'], {'nested': true});
       expect(inline.fields['hash'], reference.hash);
-    });
-
-    test('page v4 encode/decode roundtrip preserves blob media verbatim and never degrades it to text', () {
-      final bytes = List<int>.generate(256, (i) => i);
-      final reference = referenceFor(bytes, mime: 'application/octet-stream', name: 'blob.bin');
-      final document = PageDocument(
-        pageId: '550e8400-e29b-41d4-a716-446655440000',
-        props: const {'title': 'Attachments'},
-        blocks: [
-          PageBlock(
-            id: 'b-media',
-            type: 'media',
-            segments: [
-              InlineValue.blob(
-                reference,
-                extra: {
-                  'unknown-member': const [1, 2],
-                },
-              ),
-            ],
-          ),
-        ],
-      );
-
-      final decoded = PageV4Codec.decode(PageV4Codec.encode(document));
-      expect(decoded, document);
-      final segment = decoded.blockById('b-media')!.segments!.single;
-      expect(segment.type, 'blob');
-      expect(segment.fields['hash'], reference.hash);
-      expect(segment.fields['unknown-member'], [1, 2]);
-      final roundTripped = BlobReference.fromJson(segment.fields);
-      expect(roundTripped, reference);
-    });
-
-    test('strict reader rejects malformed blob references instead of guessing an object', () {
-      final validHash = sha256HexOf([1]);
-      List<int> documentWith(Map<String, Object?> blobFields) => PageV4Codec.encode(
-        PageDocument(
-          pageId: '550e8400-e29b-41d4-a716-446655440000',
-          blocks: [
-            PageBlock(id: 'b1', type: 'media', segments: [InlineValue('blob', blobFields)]),
-          ],
-        ),
-      );
-
-      expect(() => PageV4Codec.decode(documentWith({'algorithm': 'sha256', 'hash': validHash.toUpperCase(), 'size': 1})), throwsA(isA<PageV4Exception>()));
-      expect(() => PageV4Codec.decode(documentWith({'algorithm': 'sha256', 'hash': validHash, 'size': -5})), throwsA(isA<PageV4Exception>()));
-      expect(() => PageV4Codec.decode(documentWith({'algorithm': 'sha256', 'hash': validHash, 'size': '1'})), throwsA(isA<PageV4Exception>()));
-      expect(() => PageV4Codec.decode(documentWith({'algorithm': 'sha256', 'hash': validHash, 'size': 1, 'mime': 3})), throwsA(isA<PageV4Exception>()));
-      expect(() => PageV4Codec.decode(documentWith({'algorithm': 'md5', 'hash': validHash, 'size': 1})), throwsA(isA<PageV4Exception>()));
     });
   });
 }

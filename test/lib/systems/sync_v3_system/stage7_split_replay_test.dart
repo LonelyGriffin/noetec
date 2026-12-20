@@ -22,7 +22,6 @@ import 'package:noetec/entity/sync_tx/transaction_codec.dart';
 import 'package:noetec/entity/user/user_identity.dart';
 import 'package:noetec/service/canonical_json.dart';
 import 'package:noetec/service/crypto_service.dart';
-import 'package:noetec/service/page_v4_file_name.dart';
 import 'package:noetec/systems/persistence_system/persistence_system.dart';
 import 'package:path/path.dart' as p;
 
@@ -69,13 +68,10 @@ void main() {
   });
 
   Future<String> welcomePath(Stage7Device dev) async {
-    final pagesDir = Directory(p.join(dev.vaultRootPath, 'pages'));
-    await for (final entity in pagesDir.list()) {
-      if (entity is File && PageV4FileName.parse(p.basename(entity.path))?.title == 'welcome') {
-        return p.posix.join('pages', p.basename(entity.path));
-      }
+    for (final page in dev.sync.listPages()) {
+      if (page.rootProps['title'] == 'welcome') return page.pageId;
     }
-    throw StateError('no welcome projection');
+    throw StateError('no welcome page');
   }
 
   /// The shared edit session: split the welcome paragraph at offset 7 and

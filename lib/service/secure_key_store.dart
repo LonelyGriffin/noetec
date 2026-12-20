@@ -5,30 +5,9 @@
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-abstract interface class ISecureKeyStore {
-  /// Stores the 32-byte identity entropy seed (base64url) for [vaultId].
-  ///
-  /// ADR-0007 §2: the seed lives ONLY in flutter_secure_storage and is never
-  /// written to the vault.
-  Future<void> storeIdentitySeed(String vaultId, String seedBase64Url);
-  Future<String?> readIdentitySeed(String vaultId);
-  Future<bool> hasIdentitySeed(String vaultId);
+import 'secure_key_store_port.dart';
 
-  /// Deletes the identity seed slot for [vaultId].
-  ///
-  /// The same slot family also carries the reverse vault binding (the vault
-  /// id stored under the seed, see UserService §2 cross-vault reuse guard), so
-  /// passing the seed removes that reverse binding as well. Onboarding
-  /// compensation uses this so no identity secret outlives a failed flow.
-  Future<void> deleteIdentitySeed(String vaultId);
-
-  /// Stores the 32-byte Ed25519 identity secret seed (base64url) for [vaultId].
-  Future<void> storeIdentityPrivateKey(String vaultId, String identityPrivateKeyBase64Url);
-  Future<String?> readIdentityPrivateKey(String vaultId);
-
-  /// Deletes the identity private key slot for [vaultId].
-  Future<void> deleteIdentityPrivateKey(String vaultId);
-}
+export 'secure_key_store_port.dart';
 
 class SecureKeyStoreImpl implements ISecureKeyStore {
   SecureKeyStoreImpl({FlutterSecureStorage? storage}) : _storage = storage ?? const FlutterSecureStorage();

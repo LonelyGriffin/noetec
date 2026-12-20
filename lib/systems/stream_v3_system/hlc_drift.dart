@@ -11,8 +11,6 @@
 // stream suffix, leave causal descendants pending, or change merge-state.
 // The local device's own stream is exempt.
 
-import 'package:flutter/foundation.dart';
-
 import 'package:noetec/entity/hlc.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
@@ -70,44 +68,5 @@ class HlcDriftMonitor {
     }
     if (hlc.physicalMs <= localTimeMs + warningThresholdMs) return null;
     return HlcDriftWarning(streamId: streamId, transactionId: transactionId, hlcPhysicalMs: hlc.physicalMs, localTimeMs: localTimeMs, thresholdMs: warningThresholdMs);
-  }
-}
-
-/// ChangeNotifier wrapper around [HlcDriftMonitor] exposing the warning
-/// stream for UI/reporting. Warnings are observations only: the service
-/// holds no merge, head, or sequence state and dropping its notifications
-/// changes nothing about applied history.
-class HlcDriftService extends ChangeNotifier {
-  HlcDriftService({required StreamId ownStreamId, int warningThresholdMs = defaultHlcDriftWarningThresholdMs})
-    : _monitor = HlcDriftMonitor(ownStreamId: ownStreamId, warningThresholdMs: warningThresholdMs);
-
-  HlcDriftMonitor _monitor;
-
-  final List<HlcDriftWarning> _warnings = [];
-
-  HlcDriftMonitor get monitor => _monitor;
-
-  /// Vault-scoped local configuration; changing it never rewrites history.
-  int get warningThresholdMs => _monitor.warningThresholdMs;
-
-  set warningThresholdMs(int value) {
-    if (value < 0) {
-      throw ArgumentError.value(value, 'warningThresholdMs', 'must not be negative');
-    }
-    _monitor = HlcDriftMonitor(ownStreamId: _monitor.ownStreamId, warningThresholdMs: value);
-  }
-
-  List<HlcDriftWarning> get warnings => List.unmodifiable(_warnings);
-
-  /// Evaluates [transaction] against the wall clock. A returned warning is
-  /// also recorded and notified; the caller applies the transaction under
-  /// the ordinary merge rules regardless of the outcome.
-  HlcDriftWarning? observe(SyncTransaction transaction) {
-    final warning = _monitor.evaluate(transaction, DateTime.now().millisecondsSinceEpoch);
-    if (warning != null) {
-      _warnings.add(warning);
-      notifyListeners();
-    }
-    return warning;
   }
 }

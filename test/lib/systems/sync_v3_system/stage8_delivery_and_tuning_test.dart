@@ -19,12 +19,12 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/entity/device/device_identity.dart';
 import 'package:noetec/entity/page/schema/blob_reference.dart';
+import 'package:noetec/entity/page/schema/inline_value.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
 import 'package:noetec/entity/user/user_identity.dart';
 import 'package:noetec/service/canonical_json.dart';
 import 'package:noetec/service/crypto_service.dart';
-import 'package:noetec/service/page_v4_file_name.dart';
 
 import 'package:noetec/systems/stream_v3_system/segment_codec.dart';
 import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
@@ -45,14 +45,9 @@ final _crypto = CryptoServiceImpl();
 /// snapshot bytes — identical on every device for the same verified history.
 String _stateFingerprint(MergeState state) => sha256.convert(canonicalJson.encode(state.canonicalSnapshot(includeCoveredMetadata: false))).toString();
 
-Future<String> _projectionTextOf(Stage7Device dev, String pageId) async {
-  final pagesDir = Directory(p.join(dev.vaultRootPath, 'pages'));
-  await for (final entity in pagesDir.list()) {
-    if (entity is File && p.basename(entity.path).endsWith('.$pageId${PageV4FileName.extension}')) {
-      return entity.readAsString();
-    }
-  }
-  throw StateError('no projection for $pageId');
+Future<String> _pageTextOf(Stage7Device dev, String pageId) async {
+  final page = dev.sync.readPage(pageId)!;
+  return page.blocks.expand((block) => block.segments ?? const <InlineValue>[]).map((inline) => inline.fields['text'] ?? '').join();
 }
 
 /// Runs one sync round on [dev], retrying while the immediate post-bind round
@@ -85,7 +80,7 @@ void main() {
   });
 
   group('partial/stale Dropbox-style delivery —', () {
-    test('missing middle history below a cached position: partial state is never shown as complete; projections are preserved until the bytes arrive', () async {
+    test('missing middle history below a cached position: partial state is never shown as complete; the last complete page state is preserved', () async {
       final registries = await buildRegistries();
       final vaultA = await createVault(Directory(tempDir.path), 'vaultA', registries.usersJson, registries.deviceJsons, registries.ownerKeys);
       final vaultB = await createVault(Directory(tempDir.path), 'vaultB', registries.usersJson, registries.deviceJsons, registries.ownerKeys);
@@ -120,7 +115,7 @@ void main() {
       await copyStreams(vaultB.syncRoot, vaultA.syncRoot);
       final round = await a.sync.runSyncRound();
       expect(round!.failures, isEmpty);
-      final fullText = await welcomeProjectionText(a);
+      final fullText = await welcomePageText(a);
       expect(fullText, contains('FULL-CONTENT-v5'));
 
       // The external file sync now shows A only the FIRST TWO transactions
@@ -171,20 +166,20 @@ void main() {
       expect(restarted.sync.status.value, SyncV3Status.ready);
       expect(restarted.sync.historyCoverageGap.value, isNotEmpty);
       expect(restarted.sync.historyCoverageGap.value.single, contains(b.streamId.canonical));
-      // The projection on disk was PRESERVED (still the full content), not
-      // rewritten from the partial materialization (which only knows v2).
-      expect(await welcomeProjectionText(restarted), contains('FULL-CONTENT-v5'));
+      // The last complete page state was PRESERVED (still the full content),
+      // not replaced by partial materialization (which only knows v2).
+      expect(await welcomePageText(restarted), contains('FULL-CONTENT-v5'));
       expect(restarted.sync.mergeState.transactions.values.where((tx) => tx.streamId == b.streamId).length, 2);
 
       // The missing bytes arrive (full stream redelivered into the local
       // mirror). The watcher observes the change and the gap heals: state
-      // completes, projections stay correct, the pending flag clears.
+      // completes, readable pages stay correct, the pending flag clears.
       await copyStreams(vaultB.syncRoot, vaultA.syncRoot);
       await restarted.index.watcher!.scanNow();
       await waitForCondition(() => restarted.sync.historyCoverageGap.value.isEmpty, what: 'coverage gap to clear');
       expect(restarted.sync.historyCoverageGap.value, isEmpty);
       expect(restarted.sync.mergeState.transactions.values.where((tx) => tx.streamId == b.streamId).length, 5);
-      expect(await welcomeProjectionText(restarted), contains('FULL-CONTENT-v5'));
+      expect(await welcomePageText(restarted), contains('FULL-CONTENT-v5'));
     });
 
     test('stale redelivery of an older active and a torn last line never regress accepted state', () async {
@@ -219,7 +214,7 @@ void main() {
       await copyStreams(vaultB.syncRoot, vaultA.syncRoot);
       final round = await a.sync.runSyncRound();
       expect(round!.failures, isEmpty);
-      expect(await welcomeProjectionText(a), contains('CURRENT-v3'));
+      expect(await welcomePageText(a), contains('CURRENT-v3'));
 
       // Stale redelivery: the local mirror reverts to the v2-era bytes
       // (Dropbox conflict copy or an old device re-uploading). Cached
@@ -231,14 +226,14 @@ void main() {
       await activeFile.writeAsBytes(staleBytes, flush: true);
       final staleRound = await a.sync.runSyncRound();
       expect(staleRound, isNotNull);
-      expect(await welcomeProjectionText(a), contains('CURRENT-v3'));
+      expect(await welcomePageText(a), contains('CURRENT-v3'));
 
       // Torn last line of a redelivered newer file: not applied, prior
       // verified state untouched.
       await activeFile.writeAsBytes(currentBytes.sublist(0, currentBytes.length - 3), flush: true);
       final tornRound = await a.sync.runSyncRound();
       expect(tornRound, isNotNull);
-      expect(await welcomeProjectionText(a), contains('CURRENT-v3'));
+      expect(await welcomePageText(a), contains('CURRENT-v3'));
       // The own stream is unaffected and keeps publishing.
       final aBlock = await welcomeBlockId(a.sync);
       await saveContentEdit(a, aBlock, 'A-OWN-EDIT');
@@ -406,7 +401,7 @@ void main() {
       expect(round!.failures, isEmpty);
       expect(round.streams.where((s) => s.status == StreamSyncStatus.suspended), isEmpty);
       expect(deviceB!.sync.historyCoverageGap.value, isEmpty);
-      expect(await welcomeProjectionText(deviceB!), contains('ROTATION-HISTORY'));
+      expect(await welcomePageText(deviceB!), contains('ROTATION-HISTORY'));
       expect(deviceB!.sync.mergeState.appliedStreamHead(restarted.streamId.canonical), restarted.sync.mergeState.appliedStreamHead(restarted.streamId.canonical));
       expect(_stateFingerprint(deviceB!.sync.mergeState), stateHashBeforeRestart);
 
@@ -416,7 +411,7 @@ void main() {
       await copyStreams(vaultA.syncRoot, vaultB.syncRoot);
       final second = await deviceB!.sync.runSyncRound();
       expect(second!.failures, isEmpty);
-      expect(await welcomeProjectionText(deviceB!), contains('AFTER-ROTATION-CONTINUATION'));
+      expect(await welcomePageText(deviceB!), contains('AFTER-ROTATION-CONTINUATION'));
     });
   });
 
@@ -459,9 +454,9 @@ void main() {
       // local replay at bind IS the only bootstrap path.
       expect(_stateFingerprint(c.sync.mergeState), _stateFingerprint(a.sync.mergeState));
       expect(c.sync.mergeState.transactions.length, a.sync.mergeState.transactions.length);
-      // And the JSON projection is identical — no second welcome page, no
+      // The materialized page is identical — no second welcome page, no
       // partial content.
-      expect(await welcomeProjectionText(c), await welcomeProjectionText(a));
+      expect(await welcomePageText(c), await welcomePageText(a));
       final pageRoots = c.sync.mergeState.blocks.values.where((b) => b.type.headKeys.length == 1 && b.type.versions[b.type.headKeys.first]?.value == 'page').length;
       expect(pageRoots, 1, reason: 'the fresh device must not create a second welcome page');
       // A joined device NEVER publishes at bind: the welcome page exists only
@@ -562,9 +557,9 @@ void main() {
       // Full convergence with both devices — every stream replayed from its
       // own final bytes, no gap, no fork.
       expect(_stateFingerprint(c.sync.mergeState), _stateFingerprint(a.sync.mergeState));
-      expect(await welcomeProjectionText(c), contains('FROM-A-v12'));
+      expect(await welcomePageText(c), contains('FROM-A-v12'));
       // B's page — the stream with the overwritten mutable head — converged.
-      expect(await _projectionTextOf(c, bPageId), contains('FROM-B-v4'));
+      expect(await _pageTextOf(c, bPageId), contains('FROM-B-v4'));
       // An ordinary round afterwards is clean too (the immediate post-bind
       // round may still be in flight; retry until a round actually runs).
       SyncRoundResult? round;
@@ -666,12 +661,12 @@ void main() {
       expect(restarted.sync.historyCoverageGap.value, isEmpty);
       expect(restarted.sync.mergeState.appliedStreamHead(StreamId(userA, dev1).canonical), 7, reason: 'the covered frontier is restored without caching the full history');
       expect(_stateFingerprint(restarted.sync.mergeState), aHash);
-      expect(await welcomeProjectionText(restarted), contains('FINALIZATION-ONLY-v6'));
+      expect(await welcomePageText(restarted), contains('FINALIZATION-ONLY-v6'));
 
       // And the very next save works — no second restart, no stuck gap.
       await saveContentEdit(restarted, blockId, 'SAVE-AFTER-FINALIZATION');
       expect(restarted.sync.writerState!.ownHead.lastSeq, 1);
-      expect(await welcomeProjectionText(restarted), contains('SAVE-AFTER-FINALIZATION'));
+      expect(await welcomePageText(restarted), contains('SAVE-AFTER-FINALIZATION'));
     });
 
     test('(b) a sealed segment SPANNING the cached mid-segment active head proves prefix growth at bind — full stateHash, no gap, immediate save', () async {
@@ -737,7 +732,7 @@ void main() {
       expect(restarted.sync.historyCoverageGap.value, isEmpty);
       expect(restarted.sync.mergeState.appliedStreamHead(StreamId(userA, dev1).canonical), 7, reason: 'the covered frontier is restored without caching the full history');
       expect(_stateFingerprint(restarted.sync.mergeState), aHash);
-      expect(await welcomeProjectionText(restarted), contains('SPAN-v6'));
+      expect(await welcomePageText(restarted), contains('SPAN-v6'));
 
       // Immediate save — no second restart needed.
       await saveContentEdit(restarted, blockId, 'SAVE-AFTER-SPAN');

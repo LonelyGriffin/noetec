@@ -9,8 +9,8 @@
 //
 // Outbox insertion and own-head advancement are atomic. Recovery resumes the
 // recorded publication stages. Missing state cannot continue the old stream:
-// recovery requires a new device ID and a new stream. Keep SQLite calls off
-// the UI isolate.
+// recovery requires a new device ID and a new stream. SQLite calls are synchronous
+// on the caller isolate; an async worker boundary is separate platform hardening.
 
 import 'dart:convert';
 import 'dart:io';
@@ -63,8 +63,7 @@ class WriterStateForkException extends WriterStateException {
 enum PublicationStage {
   recorded('recorded'),
   journalPublished('journalPublished'),
-  mergeApplied('mergeApplied'),
-  projectionsUpdated('projectionsUpdated');
+  mergeApplied('mergeApplied');
 
   const PublicationStage(this.wireName);
 
@@ -166,7 +165,7 @@ final class WriterStateStore {
 
   /// Any other schema version stops the open; writer state is never silently
   /// migrated or discarded.
-  static const int schemaVersion = 2;
+  static const int schemaVersion = 3;
 
   static const BranchWalCodec _branchCodec = BranchWalCodec();
 
@@ -239,7 +238,7 @@ final class WriterStateStore {
           seq INTEGER PRIMARY KEY CHECK (seq >= 1),
           tx_bytes BLOB NOT NULL,
           affected_set TEXT NOT NULL,
-          stage TEXT NOT NULL CHECK (stage IN ('recorded', 'journalPublished', 'mergeApplied', 'projectionsUpdated')),
+          stage TEXT NOT NULL CHECK (stage IN ('recorded', 'journalPublished', 'mergeApplied')),
           updated_at_ms INTEGER NOT NULL
         );
         -- Exact bytes of every transaction recorded in the current active
@@ -399,7 +398,7 @@ final class WriterStateStore {
         }
         if (existingRow['affected_set'] as String != affectedJson) {
           throw WriterStateForkException(
-            'seq ${transaction.seq} already has a different durable affected set; the retry would skip projections for blocks the original save covered',
+            'seq ${transaction.seq} already has a different durable affected set; the retry would skip derived-state updates for blocks the original save covered',
           );
         }
         _checkActiveEntryRetry(transaction.seq, exactBytes, affectedJson);
@@ -467,10 +466,6 @@ final class WriterStateStore {
   /// Marks the merge/index application step (§12 step 4) as done. Idempotent.
   void markMergeApplied(int seq) => _advanceOneStep(seq, PublicationStage.mergeApplied);
 
-  /// Marks the affected JSON projections update (§12 step 5) as done. Only
-  /// after this stage may the save be reported as fully completed. Idempotent.
-  void markProjectionsUpdated(int seq) => _advanceOneStep(seq, PublicationStage.projectionsUpdated);
-
   /// Removes a fully projected publication from the outbox. Earlier stages,
   /// out-of-order sequences and unknown sequences are rejected; repeats of a
   /// completed sequence are no-ops.
@@ -488,8 +483,8 @@ final class WriterStateStore {
         throw WriterStateException('no pending publication for seq $seq (last durable seq is ${ownHead.lastSeq})');
       }
       final stage = _stageFromWire(row['stage'] as String);
-      if (stage != PublicationStage.projectionsUpdated) {
-        throw WriterStateException('publication seq $seq is at stage ${stage.wireName}; it cannot complete before projectionsUpdated (§12)');
+      if (stage != PublicationStage.mergeApplied) {
+        throw WriterStateException('publication seq $seq is at stage ${stage.wireName}; it cannot complete before mergeApplied');
       }
       final earlierPending = _db.select('SELECT COUNT(*) AS count FROM outbox WHERE seq < ?', [seq]).first['count'] as int;
       if (earlierPending > 0) {

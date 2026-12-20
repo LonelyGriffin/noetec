@@ -3,30 +3,26 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Strict JSON primitives shared by the page-file-format-v4 projection, the
-// canonicalJson sync codec (service/canonical_json.dart), and future sync v3
-// payloads (docs/contracts/page-file-format-v4.md §3, STORAGE_REDESIGN_PLAN.md
-// §6): one interoperable number model, duplicate-key detection, deterministic
-// member ordering, and one stable escaping profile.
+// Strict JSON primitives shared by canonical sync payloads: one interoperable
+// number model, duplicate-key detection, deterministic member ordering, and one
+// stable escaping profile.
 
 import 'dart:convert';
 
-/// Inclusive bound of the exactly interoperable integer range
-/// (docs/contracts/page-file-format-v4.md §3.3).
+/// Inclusive bound of the exactly interoperable integer range.
 const int maxSafeInteger = 9007199254740991;
 
-/// Inclusive lower bound of the exactly interoperable integer range
-/// (docs/contracts/page-file-format-v4.md §3.3).
+/// Inclusive lower bound of the exactly interoperable integer range.
 const int minSafeInteger = -9007199254740991;
 
 /// Thrown when input violates the strict JSON subset: invalid UTF-8,
 /// duplicate object keys, unsafe numbers, malformed documents, or trailing
-/// content (docs/contracts/page-file-format-v4.md §3.1, §3.3, §6).
+/// content.
 class StrictJsonException extends FormatException {
   StrictJsonException(super.message, [super.source, super.offset]);
 }
 
-/// Parses [bytes] as one strict JSON value (§3.1).
+/// Parses [bytes] as one strict JSON value.
 ///
 /// The input MUST be valid UTF-8 with exactly one JSON value; trailing
 /// whitespace is allowed, trailing non-whitespace content is rejected.
@@ -47,9 +43,9 @@ Object? parseStrictJson(List<int> bytes) {
 
 /// Encodes [value] to canonical UTF-8 bytes.
 ///
-/// Plain [Map]s are emitted with members sorted by their escaped UTF-8 key
-/// bytes; [OrderedJsonObject] emits members in the exact given order. This is
-/// the single deterministic writer used by the page v4 codec (§3.2).
+/// Plain [Map]s are emitted with members sorted by their escaped UTF-8 key bytes;
+/// [OrderedJsonObject] emits members in the exact given order. The same writer
+/// is used for canonical transaction, registry, and seal payloads.
 List<int> writeStrictJson(Object? value) => utf8.encode(writeStrictJsonString(value));
 
 /// String form of [writeStrictJson].
@@ -59,8 +55,8 @@ String writeStrictJsonString(Object? value) {
   return buffer.toString();
 }
 
-/// Escapes a JSON string per the project's shared stable escaping profile
-/// (§3.2): `"` and `\` are escaped, `\b`/`\f`/`\n`/`\r`/`\t` use their short
+/// Escapes a JSON string per the project's shared stable escaping profile:
+/// `"` and `\` are escaped, `\b`/`\f`/`\n`/`\r`/`\t` use their short
 /// forms, and every other U+0000–U+001F code unit becomes a fixed lowercase
 /// `\u00xx` escape. Everything else — including non-ASCII and valid surrogate
 /// pairs — is emitted as raw UTF-8, without Unicode normalization of user
@@ -126,8 +122,8 @@ int compareStrictJsonKeys(String a, String b) {
 }
 
 /// A JSON object whose members are emitted in the exact given order instead
-/// of being sorted. Used for envelope and block objects whose known member
-/// order is fixed by the page v4 contract (§3.2).
+/// of being sorted. Used for envelopes whose known member order is fixed by
+/// their wire contract.
 final class OrderedJsonObject {
   OrderedJsonObject(Iterable<MapEntry<String, Object?>> entries) : entries = List.unmodifiable(entries);
 

@@ -157,11 +157,10 @@ void main() {
       expect(pending.single.stage, PublicationStage.journalPublished);
       expect(recovered.ownHead.activeContentHash, 'bb' * 32);
 
-      // Completing before projections is not an ordinary success.
+      // Completing before merge is not an ordinary success.
       expect(() => recovered.markComplete(1), throwsWriterState);
 
       recovered.markMergeApplied(1);
-      recovered.markProjectionsUpdated(1);
       recovered.markComplete(1);
       expect(recovered.pendingPublications(), isEmpty);
       expect(recovered.ownHead.lastSeq, 1, reason: 'the completed seq stays durable; a new save continues at seq 2');
@@ -172,8 +171,6 @@ void main() {
       recovered.markJournalPublished(2);
       recovered.markMergeApplied(2);
       expect(() => recovered.markJournalPublished(2), throwsWriterState, reason: 'stages never move backwards');
-      recovered.markProjectionsUpdated(2);
-      expect(() => recovered.markMergeApplied(2), throwsWriterState);
       recovered.markComplete(2);
       expect(recovered.pendingPublications(), isEmpty);
       recovered.close();
@@ -309,7 +306,7 @@ void main() {
   });
 
   group('WriterStateStore regression —', () {
-    test('stages cannot be skipped: recorded → projectionsUpdated is rejected and keeps the outbox pending', () {
+    test('stages cannot be skipped: recorded → mergeApplied is rejected and keeps the outbox pending', () {
       final store = WriterStateStore.create(
         stateFilePath: statePath,
         deviceId: '00000000-6666-4000-8000-00000000000a',
@@ -319,13 +316,12 @@ void main() {
       addTearDown(store.close);
 
       store.beginPublication(transaction: tx(1), exactBytes: txBytes(tx(1)), affectedBlockIds: const ['b1']);
-      expect(() => store.markProjectionsUpdated(1), throwsWriterState, reason: 'mergeApplied and journalPublished cannot be skipped');
+      expect(() => store.markMergeApplied(1), throwsWriterState, reason: 'journalPublished cannot be skipped');
       expect(store.pendingPublications().single.stage, PublicationStage.recorded);
 
       // The strict chain still completes normally afterwards.
       store.markJournalPublished(1);
       store.markMergeApplied(1);
-      store.markProjectionsUpdated(1);
       store.markComplete(1);
       expect(store.pendingPublications(), isEmpty);
     });
@@ -344,7 +340,6 @@ void main() {
 
       expect(() => store.markJournalPublished(2), throwsWriterState, reason: 'seq 1 is still unjournaled');
       expect(() => store.markMergeApplied(2), throwsWriterState);
-      expect(() => store.markProjectionsUpdated(2), throwsWriterState);
 
       store.markJournalPublished(1);
       expect(store.pendingPublications().firstWhere((publication) => publication.seq == 1).stage, PublicationStage.journalPublished);
@@ -353,8 +348,6 @@ void main() {
 
       store.markMergeApplied(1);
       store.markMergeApplied(2);
-      store.markProjectionsUpdated(1);
-      store.markProjectionsUpdated(2);
 
       // Completion happens in seq order.
       expect(() => store.markComplete(2), throwsWriterState, reason: 'seq 1 is still unfinished');
@@ -395,7 +388,6 @@ void main() {
       store.beginPublication(transaction: tx(1), exactBytes: txBytes(tx(1)), affectedBlockIds: const ['b1']);
       store.markJournalPublished(1);
       store.markMergeApplied(1);
-      store.markProjectionsUpdated(1);
       store.markComplete(1);
       expect(() => store.markComplete(1), returnsNormally, reason: 'repeating a completed seq is a no-op');
       expect(() => store.markComplete(5), throwsWriterState, reason: 'seq 5 was never recorded');
@@ -417,7 +409,7 @@ void main() {
       expect(
         () => store.beginPublication(transaction: transaction, exactBytes: bytes, affectedBlockIds: const ['b1', 'b2']),
         throwsA(isA<WriterStateForkException>()),
-        reason: 'the retry would skip projections for blocks the original save covered',
+        reason: 'the retry would skip derived-state updates for blocks the original save covered',
       );
       expect(store.pendingPublications().single.affectedBlockIds, ['b1']);
 
@@ -511,12 +503,10 @@ void main() {
       store.beginPublication(transaction: first, exactBytes: txBytes(first), affectedBlockIds: const ['b1']);
       store.markJournalPublished(1, headContentHash: 'aa' * 32);
       store.markMergeApplied(1);
-      store.markProjectionsUpdated(1);
       store.markComplete(1);
       store.beginPublication(transaction: second, exactBytes: txBytes(second), affectedBlockIds: const ['b2', 'page-1']);
       store.markJournalPublished(2, headContentHash: 'ab' * 32);
       store.markMergeApplied(2);
-      store.markProjectionsUpdated(2);
       store.markComplete(2);
       expect(store.pendingPublications(), isEmpty, reason: 'completion clears only the outbox');
       store.close();

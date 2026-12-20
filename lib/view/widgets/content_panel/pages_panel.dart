@@ -9,7 +9,6 @@ import 'package:flutter/services.dart';
 import 'package:noetec/service/vault_file_service.dart';
 import 'package:noetec/systems/page_system/page_system.dart';
 import 'package:noetec/systems/vault/rename_controller.dart';
-import 'package:noetec/systems/vault/vault_system.dart';
 import 'package:watch_it/watch_it.dart';
 
 class PagesPanel extends WatchingWidget {
@@ -57,12 +56,9 @@ class PagesPanel extends WatchingWidget {
   }
 
   Future<void> _createPage(VaultFileService vaultFileService) async {
-    final vault = di<VaultSystem>().currentVault.value;
-    if (vault == null) return;
-
-    final relativePath = await vaultFileService.createPage(vault.rootPath);
-    final page = await di<PageSystem>().loadPage(relativePath);
-    di<RenameController>().beginCommand.run(page.relativePath);
+    final pageId = await vaultFileService.createPage();
+    final page = await di<PageSystem>().loadPage(pageId);
+    di<RenameController>().beginCommand.run(page.id);
   }
 }
 
@@ -90,10 +86,10 @@ class _TreeNodeState extends State<_TreeNode> {
     final renameController = di<RenameController>();
 
     return ListenableBuilder(
-      listenable: Listenable.merge([renameController.activePath, vaultFileService.selectedPagePath]),
+      listenable: Listenable.merge([renameController.activePageId, vaultFileService.selectedPageId]),
       builder: (context, _) {
-        final isRenaming = node is PageFileItem && renameController.activePath.value == node.relativePath;
-        final isSelected = node is PageFileItem && vaultFileService.selectedPagePath.value == node.relativePath;
+        final isRenaming = node is PageFileItem && renameController.activePageId.value == node.pageId;
+        final isSelected = node is PageFileItem && vaultFileService.selectedPageId.value == node.pageId;
 
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -131,21 +127,21 @@ class _TreeNodeState extends State<_TreeNode> {
       setState(() => _expanded = !_expanded);
     }
     if (node is PageFileItem) {
-      final isSecondTap = vaultFileService.selectedPagePath.value == node.relativePath;
-      vaultFileService.selectedPagePath.value = node.relativePath;
+      final isSecondTap = vaultFileService.selectedPageId.value == node.pageId;
+      vaultFileService.selectedPageId.value = node.pageId;
 
       if (isSecondTap) {
-        di<RenameController>().beginCommand.run(node.relativePath);
+        di<RenameController>().beginCommand.run(node.pageId);
       } else {
         _openPage(node);
       }
     } else {
-      vaultFileService.selectedPagePath.value = null;
+      vaultFileService.selectedPageId.value = null;
     }
   }
 
   Future<void> _openPage(PageFileItem item) async {
-    await di<PageSystem>().loadPage(item.relativePath);
+    await di<PageSystem>().loadPage(item.pageId);
   }
 }
 

@@ -40,9 +40,9 @@ final class PropertySchema {
   /// The schema version, raised when the policy semantics change (§6).
   final int schemaVersion;
 
-  /// Whether the property is a typed reference holding a block ID (§5,
-  /// page-file-format-v4 references). Reference properties are remapped on
-  /// copy; arbitrary string properties are never interpreted.
+  /// Whether the property is a typed reference holding a block ID (§5).
+  /// Reference properties are remapped on copy; arbitrary string properties
+  /// are never interpreted.
   final bool reference;
 }
 

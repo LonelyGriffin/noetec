@@ -5,14 +5,15 @@
 
 // Stage-7 production harness: real SyncV3System + PersistenceSystem +
 // PageSystem + IndexSystem over a real temporary vault directory. The heavy
-// stage 1–6 components (writer state, segments/seals, merge, projections,
-// codec, index) are the real production code; only the identity/registry
+// stage 1–6 components (writer state, segments/seals, merge, page
+// materialization, index) are the real production code; only the identity/registry
 // edges are stubs with fixed keys, so every byte on disk is real.
 
 // ignore: depend_on_referenced_packages
 import 'dart:io';
 
 import 'package:noetec/entity/device/device_identity.dart';
+import 'package:noetec/entity/page/schema/inline_value.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/user/user_identity.dart';
 import 'package:noetec/entity/vault.dart';
@@ -21,7 +22,6 @@ import 'package:noetec/service/device_service.dart';
 import 'package:noetec/service/file_system_service.dart';
 import 'package:noetec/service/hlc_service.dart';
 import 'package:noetec/service/id_service.dart';
-import 'package:noetec/service/page_v4_file_name.dart';
 import 'package:noetec/service/trust_store.dart';
 import 'package:noetec/service/user_service.dart';
 import 'package:noetec/systems/index_system/index_system.dart';
@@ -205,6 +205,7 @@ final class Stage7Device {
     SegmentFileBytesLoader? segmentFileBytesLoader,
     int activeSegmentRotationThreshold = activeSegmentRotationBytes,
     bool openIndex = true,
+    Duration syncDebounce = const Duration(milliseconds: 50),
 
     /// The explicit vault-creation intent: true ONLY for the bind that
     /// follows THIS device creating the vault (its welcome page). Joined
@@ -222,7 +223,7 @@ final class Stage7Device {
     if (openIndex) {
       await bound.index.openForVault(root.path);
     }
-    bound.pageSystem = PageSystem(bound.ids, fileSystem, bound.vaultSystem, storageReady: () => bound.sync.ready);
+    bound.pageSystem = PageSystem(bound.ids, fileSystem, bound.vaultSystem, storageReady: () => bound.sync.ready, pageSource: () => bound.sync);
     bound.hlc = HlcService(bound.vaultSystem, deviceService);
     bound.sync = SyncV3System(
       vaultSystem: bound.vaultSystem,
@@ -237,13 +238,12 @@ final class Stage7Device {
       transportFactory: transportFactory ?? (transportTarget == null ? null : (_) => FileSyncTransport(remoteSyncRoot: transportTarget)),
       segmentPublisher: segmentPublisher,
       segmentFileBytesLoader: segmentFileBytesLoader,
-      syncDebounce: const Duration(milliseconds: 50),
+      syncDebounce: syncDebounce,
       activeSegmentRotationThreshold: activeSegmentRotationThreshold,
       vaultCreatedOverride: isVaultCreation ? (_) => true : null,
     )..init();
     bound.persistence = PersistenceSystem(pageSystem: bound.pageSystem, sync: bound.sync, vaultSystem: bound.vaultSystem);
 
-    await Directory(p.join(root.path, 'pages')).create(recursive: true);
     await Directory(p.join(root.path, '.sync', 'streams')).create(recursive: true);
     await Directory(p.join(root.path, '.sync', 'blobs', 'sha256')).create(recursive: true);
 
@@ -359,20 +359,23 @@ Future<SavePublication> saveContentEdit(Stage7Device dev, String blockId, String
   return dev.sync.publishSave(changes: changes, affectedBlockIds: [blockId], txId: txId);
 }
 
-Future<(String pageId, String path)> welcomeProjection(Stage7Device dev) async {
-  final pagesDir = Directory(p.join(dev.vaultRootPath, 'pages'));
-  await for (final entity in pagesDir.list()) {
-    if (entity is File) {
-      final parsed = PageV4FileName.parse(p.basename(entity.path));
-      if (parsed != null && parsed.title == 'welcome') {
-        return (parsed.pageId, entity.path);
-      }
-    }
+Future<String> welcomePageId(Stage7Device dev) async {
+  for (final page in dev.sync.listPages()) {
+    if (page.rootProps['title'] == 'welcome') return page.pageId;
   }
-  throw StateError('no welcome projection');
+  throw StateError('no welcome page');
 }
 
-Future<String> welcomeProjectionText(Stage7Device dev) async => File((await welcomeProjection(dev)).$2).readAsString();
+Future<String> welcomePageText(Stage7Device dev) async {
+  final pageId = await welcomePageId(dev);
+  final page = dev.sync.readPage(pageId)!;
+  return page.blocks.expand((block) => block.segments ?? const <InlineValue>[]).map((inline) => inline.fields['text'] ?? '').join();
+}
+
+Future<void> settleSync(Stage7Device dev) async {
+  await waitForCondition(() => !dev.sync.isSyncRoundRunning, what: 'initial sync round to finish');
+  await dev.sync.runSyncRound();
+}
 
 Future<void> waitForCondition(bool Function() condition, {String what = 'condition'}) async {
   final deadline = DateTime.now().add(const Duration(seconds: 15));

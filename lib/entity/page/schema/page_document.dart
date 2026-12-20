@@ -6,8 +6,7 @@
 import 'package:noetec/entity/page/schema/page_block.dart';
 import 'package:noetec/service/json_values.dart';
 
-/// The page root block and its descendants: the domain shape of one
-/// `*.noetec.json` page projection (docs/contracts/page-file-format-v4.md §2).
+/// The page root block and its descendants as one domain document.
 ///
 /// A page is logically a block of `type=page`; [pageId] is that root block's
 /// ID and never depends on the page's path or filename. [props] holds page

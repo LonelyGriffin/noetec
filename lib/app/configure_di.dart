@@ -59,10 +59,10 @@ Future<void> configureDI({IFileSystemService? fileSystem, ISettingsService? sett
   // rebuildable `.noetec/cache/index.sqlite`, bound to the open vault
   // (worker isolate + sync v3 watcher). No-op while no vault is open.
   getIt.registerSingleton<IndexSystem>(IndexSystem(vaultSystem: getIt<VaultSystem>()), dispose: (system) => system.dispose());
-  // PageSystem loads strict JSON v4 projections only; it awaits the storage
-  // runtime (below) through the lazy closure to avoid the DI cycle.
+  // PageSystem reads pages through the storage runtime; the lazy closures
+  // avoid a DI cycle.
   getIt.registerSingleton<PageSystem>(
-    PageSystem(getIt<IIdService>(), getIt<IFileSystemService>(), getIt<VaultSystem>(), storageReady: () => getIt<SyncV3System>().ready),
+    PageSystem(getIt<IIdService>(), getIt<IFileSystemService>(), getIt<VaultSystem>(), storageReady: () => getIt<SyncV3System>().ready, pageSource: () => getIt<SyncV3System>()),
     dispose: (system) => system.dispose(),
   );
   getIt.registerSingleton<HlcService>(HlcService(getIt<VaultSystem>(), getIt<IDeviceService>()));
@@ -103,8 +103,8 @@ Future<void> configureDI({IFileSystemService? fileSystem, ISettingsService? sett
     ),
   );
   // The sync v3 vault runtime (STORAGE_REDESIGN_PLAN.md этап 7): writer
-  // state, owner journal, save pipeline (§12), sync rounds, projections,
-  // conflict surfaces. It binds to the open vault after onboarding.
+  // state, owner journal, save pipeline (§12), sync rounds, page
+  // materialization, conflict surfaces. It binds after onboarding.
   getIt.registerSingleton<SyncV3System>(
     SyncV3System(
       vaultSystem: getIt<VaultSystem>(),
@@ -123,10 +123,7 @@ Future<void> configureDI({IFileSystemService? fileSystem, ISettingsService? sett
     PersistenceSystem(pageSystem: getIt<PageSystem>(), sync: getIt<SyncV3System>(), vaultSystem: getIt<VaultSystem>()),
     dispose: (system) => system.dispose(),
   );
-  getIt.registerSingleton<VaultFileService>(
-    VaultFileService(getIt<IFileSystemService>(), getIt<VaultSystem>(), getIt<PageSystem>(), getIt<SyncV3System>()),
-    dispose: (service) => service.dispose(),
-  );
+  getIt.registerSingleton<VaultFileService>(VaultFileService(getIt<VaultSystem>(), getIt<PageSystem>(), getIt<SyncV3System>()), dispose: (service) => service.dispose());
   getIt.registerSingleton<RenameController>(RenameController(getIt<VaultFileService>(), getIt<VaultSystem>()), dispose: (controller) => controller.dispose());
   getIt.registerSingleton<UserInputService>(UserInputService(getIt<PageSystem>(), getIt<PersistenceSystem>()));
 }

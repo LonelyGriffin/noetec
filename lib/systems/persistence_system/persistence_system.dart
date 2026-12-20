@@ -9,8 +9,7 @@
 //
 // editor action → durable unsaved-branch WAL (BranchWalRecord in
 // `.noetec/state.sqlite`) → SyncV3System.publishSave (outbox → CAS blobs →
-// signed journal → merge/index → canonical JSON v4 projections → complete) →
-// branch re-base and clean state.
+// signed journal → merge/index → complete) → branch re-base and clean state.
 //
 // The branch stays attached to its ORIGINAL BlockSaveBase: remote updates
 // never rebase it, and a save builds its transaction from the original base
@@ -20,7 +19,6 @@
 // completed; anything earlier is recovery pending, not loss and not success.
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
@@ -38,7 +36,6 @@ import 'package:noetec/systems/sync_v3_system/save_transaction_builder.dart';
 import 'package:noetec/systems/sync_v3_system/sync_v3_system.dart';
 import 'package:noetec/systems/vault/closing_event.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
-import 'package:path/path.dart' as p;
 
 enum PageSaveState { clean, dirty, saving, error }
 
@@ -88,7 +85,7 @@ class PersistenceSystem {
   final Map<String, Timer> _branchTimers = {};
   final Set<String> _branchRecoveryBlocked = {};
   StreamSubscription<String>? _pageClosedSub;
-  StreamSubscription<(String, String)>? _pageCreatedSub;
+  StreamSubscription<String>? _pageCreatedSub;
   StreamSubscription<SyncV3Round>? _roundsSub;
   StreamSubscription<ClosingEvent>? _closingSub;
 
@@ -296,7 +293,7 @@ class PersistenceSystem {
   /// Restores the durable unsaved branch of a freshly opened page into its
   /// in-memory model and the live branch map. Runs inside [PageSystem.loadPage]
   /// before pageOpened is published.
-  Future<void> _recoverBranch(String pageId, String relativePath) async {
+  Future<void> _recoverBranch(String pageId) async {
     _saveStates.putIfAbsent(pageId, () => ValueNotifier(const PageSaveInfo()));
     final failure = _sync.restoredBranchFailures.where((entry) => entry.branchId == pageId).firstOrNull;
     if (failure != null) {
@@ -645,7 +642,7 @@ class PersistenceSystem {
   }
 
   Future<void> _applyRemoteRound(SyncV3Round round) async {
-    // Provably retired page roots: their projections are gone. A clean open
+    // Provably retired page roots are no longer readable. A clean open
     // page closes; a page with unsaved edits keeps them (never rebased, no
     // data loss either way) and stays open as the explicit state.
     for (final pageId in round.removedPageIds) {
@@ -668,26 +665,10 @@ class PersistenceSystem {
       final page = _pageSystem.openPages[pageId];
       if (page == null) continue;
       try {
-        final raw = await _readProjection(page.relativePath);
-        if (raw == null || raw == _pageSystem.loadedSourceOf(pageId)) continue;
-        await _pageSystem.adoptSyncedRevision(page.relativePath, raw);
+        await _pageSystem.adoptSyncedRevision(pageId);
       } on Object catch (error) {
-        // Divergence (e.g. an external edit replaced the projection): keep
-        // the guard, surface it on the next save instead of adopting.
         _log.warning('open page $pageId could not adopt the synced revision', error);
       }
-    }
-  }
-
-  Future<String?> _readProjection(String relativePath) async {
-    try {
-      final vaultRoot = _vaultSystem.currentVault.value?.rootPath;
-      if (vaultRoot == null) return null;
-      final file = File(p.normalize(p.joinAll([vaultRoot, ...p.posix.split(relativePath)])));
-      if (!await file.exists()) return null;
-      return await file.readAsString();
-    } on Object {
-      return null;
     }
   }
 
@@ -703,10 +684,8 @@ class PersistenceSystem {
     _saveStates.remove(pageId);
   }
 
-  void _onPageCreated((String pageId, String relativePath) event) {
-    // A freshly created page is clean by construction; its base captures
-    // lazily on the first action.
-    _saveStates.putIfAbsent(event.$1, () => ValueNotifier(const PageSaveInfo()));
+  void _onPageCreated(String pageId) {
+    _saveStates.putIfAbsent(pageId, () => ValueNotifier(const PageSaveInfo()));
   }
 
   void _onVaultChanged() {

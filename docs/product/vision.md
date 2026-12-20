@@ -8,9 +8,9 @@ Build the dream note-taking tool: one that combines the openness and durability 
 
 ## Pillars
 
-### File-based storage
+### Open journal-based storage
 
-All notes, tasks, and calendars live in readable plain-text JSON page projections that users own. Noetec hides technical structure behind a friendly block editor, while the files remain available for inspection, diff, import, export, and recovery. Markdown and other text formats are supported through import/export rather than competing authoritative snapshots. Your data is never locked in.
+All notes, tasks, and calendars live in an open, documented, plain-text signed journal that users own. Noetec hides technical structure behind a friendly block editor and materializes pages from verified history; no mandatory page projection files are maintained. An independent tool without an account or closed components can verify the journal and export all notes and attachments. Built-in import/export and standalone verification tools are separate product capabilities, not claims about current availability. Your data is never locked in.
 
 ### Local-first
 
@@ -20,9 +20,9 @@ Fully functional offline. The network is an enhancement, never a requirement.
 
 Three sync strategies, giving users freedom over how and where their data lives:
 
-- **File-based sync** — synchronize only the vault's `.sync` directory with any external tool (Git, Dropbox, etc.). Local metadata and readable page projections are not transported; pages are rebuilt from signed history. Simple, cheap, no server required; supports a reduced feature set (no roles or access control).
-- **Server-based sync** — a server holds a durable replica and provides services that require central coordination, while clients apply the same verified merge rules. Available self-hosted or as a hosted service.
-- **P2P sync** — devices synchronize directly; a server may orchestrate connections but stores no data. Available self-hosted or as a hosted service.
+- **File-based sync** — synchronize only the vault's `.sync` directory with any external tool (Git, Dropbox, etc.). Local metadata is not transported; pages are materialized from signed history. Simple, cheap, no server required; supports a reduced feature set (no roles or access control).
+- **Server-based sync** — a planned server holds a durable replica and provides services that require central coordination, while clients apply the same verified merge rules. The target includes self-hosted and hosted options; neither is currently implemented.
+- **P2P sync** — a planned direct device-to-device mode; a server may orchestrate connections but stores no data. Self-hosted and hosted coordination are target options, not currently implemented capabilities.
 
 ### Change history with smart conflict resolution
 

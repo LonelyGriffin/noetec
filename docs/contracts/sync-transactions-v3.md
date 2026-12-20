@@ -6,8 +6,8 @@
 This contract defines vault-wide saved transactions, state-based values,
 structure, segmented streams, end seals, and transport-independent
 synchronization. User keys, authorization, signature verification, and drift
-warnings are defined in [sync security v3](sync-security-v3.md). Page projections
-and blobs have separate contracts.
+warnings are defined in [sync security v3](sync-security-v3.md). Pages are
+materialized from merge state; transactions reference content-addressed blobs.
 
 **MUST**, **MUST NOT**, **SHOULD**, and **MAY** have their RFC 2119 and RFC 8174
 meanings. Examples illustrate shape and do not override explicit requirements.
@@ -15,7 +15,7 @@ meanings. Examples illustrate shape and do not override explicit requirements.
 ## 1. Scope and invariants
 
 A saved transaction is the atomic unit of history. It MAY affect several blocks
-and pages. It is not a keystroke record, global vault lock, page-path operation,
+and pages. It is not a keystroke record, global vault lock, file-path operation,
 or independently signed block operation.
 
 For the same verified transaction set and schemas, every reader MUST obtain the
@@ -169,10 +169,10 @@ of merge-state. Once a deterministic resolution is recorded, it MUST be identica
 on every reader.
 
 Merge-state retention is compact; the verified journal is the only full
-history. Current heads carry their values — they are what reads, projections,
-search, conflict display, and new saves consume. A covered (non-head) version
-retains only the causal metadata: its version ID, its base, and its merge
-policy; its value payload is never stored in merge-state (the canonical
+history. Current heads carry their values — they are what reads, materialized
+pages and read views, search, conflict display, and new saves consume. A
+covered (non-head) version retains only the causal metadata: its version ID, its
+base, and its merge policy; its value payload is never stored in merge-state (the canonical
 snapshot marks such a record `evicted`, never with a stand-in value), and no
 classification rule — fast-forward, stale, concurrent, LWW, equivalence,
 explicit resolution, idempotent re-delivery — ever reads it back. Placement
@@ -383,8 +383,9 @@ state is lost, the device MUST NOT continue the old stream; it obtains a new
 `deviceId` and starts a new stream from sequence 1.
 
 Ordinary synchronization exchanges stream heads, transfers missing valid segments,
-and incrementally merges their transactions. Server and P2P transports use the
-same logical transactions and seals even if their framing differs. There are no
+and incrementally merges their transactions. Any future server or P2P transport
+MUST use the same logical transactions and seals even if its framing differs; such
+transports are not current implementation coverage. There are no
 `seen` fields, witness evaluations, or remote-stream exclusions.
 
 An ordinary sync round MUST NOT re-read sealed history that cannot change the
@@ -443,29 +444,39 @@ tables, the state cache, and the positions always move together. Full-table
 rebuilds remain for bind, recovery, and gap heal, and the whole index stays
 fully rebuildable from the journal.
 
-## 12. Journal publication, projections, and completion
+## 12. Journal publication, derived state, and completion
 
-The transaction is the atomic authority; multi-file JSON projection replacement
-is not assumed atomic. Writers durably record the affected set before publication.
+The signed journal transaction is the atomic authority and sole source of saved
+data. Pages are materialized from merge state for reads; saving never depends on
+writing or recovering separate page files. Writers MUST durably record the
+outbox entry (the transaction and affected set) and own head before publishing
+to shared state. The durable save chain is:
+
+```text
+outbox + own head → required blobs → journal → merge + index → complete
+```
 
 The order is:
 
-1. durably record the transaction and affected set in local writer state;
-2. publish required blobs;
-3. append the transaction and seal to the stream;
-4. apply it idempotently to merge-state and the derived index;
-5. update affected JSON projections with recovery information;
-6. mark publication complete.
+1. durably record the transaction and affected set in the outbox and update the
+   own head in local writer state (`.noetec/state.sqlite`);
+2. publish required content-addressed blobs;
+3. append the transaction and seal to the `.sync` stream;
+4. apply it idempotently to merge-state and update the derived index
+   (`.noetec/cache/index.sqlite`);
+5. clear the outbox entry and other local recovery records and mark publication
+   complete.
 
-After step 3 the signed history is durable, but a crash can still leave an older
-JSON projection. Recovery completes the remaining steps from the journal. A save
-is reported as fully completed to the user only after the required projections
-are updated and local recovery information is cleared. An intermediate failure is
-reported as recovery pending, not as loss or as an ordinary successful save.
+After step 3 the signed history is durable, but a crash can still leave
+merge-state or the derived index behind the journal. Recovery resumes from the
+durable outbox and journal and completes steps 4–5 idempotently. A save is
+reported as fully completed to the user only after merge-state and the derived
+index are updated and local recovery/outbox records are cleared. An intermediate
+failure after journal publication is reported as recovery pending, not as loss
+or as an ordinary successful save.
 
-A file-sync observer MAY temporarily see different projection versions. It MUST
-use signed history, not the apparent multi-file order, to determine transaction
-atomicity.
+A file-sync observer of `.sync` MUST use verified signed segments and
+transactions, not file observation order, to determine transaction atomicity.
 
 ## 13. Retention and compatibility
 
@@ -474,7 +485,9 @@ tombstones. Nothing authorizes history deletion. Retention epochs, GC,
 rebootstrap horizons, and partial replication require a separate contract.
 
 Sync v3 is a new wire format with no migration from or wire compatibility with
-sync v2. Existing v2 history is not translated or continued. Readers MUST NOT
+sync v2. Existing v2 history is not translated or continued. Older vaults,
+sessions, and local writer-state schemas are not migrated, and checkpoints are
+not part of version 1 of this architecture. Readers MUST NOT
 accept per-page sync v2 entries, entry-level signatures, or witness fields, and
 the formats MUST NOT be mixed in one stream.
 
@@ -503,5 +516,8 @@ Tests MUST include:
   published bytes from the durable outbox;
 - cold bootstrap and catch-up by full replay of the verified local journal, with
   incremental sync rounds advancing the cached frontier;
-- crash recovery between journal publication and projection completion;
-- real file/server/P2P envelope transfer.
+- crash recovery between journal publication and derived-state completion,
+  finishing merge/index updates and outbox/recovery cleanup from the durable
+  outbox and journal without losing or duplicating the transaction;
+- real file-based envelope transfer. Future server/P2P transports require their own
+  conformance evidence before implementation coverage is claimed.

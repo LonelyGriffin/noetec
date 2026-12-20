@@ -1,8 +1,8 @@
 # 0009: Witness References and History Inconsistency Detection
 
-> **Archived:** witnesses are intentionally absent from the target v1 protocol.
-> [ADR-0013](../../decisions/0013-trusted-checkpoints-without-witnesses.md)
-> records the replacement trust model and its accepted rollback limitation.
+> **Archived:** witnesses are intentionally absent from the current protocol.
+> [ADR-0013](0013-trusted-checkpoints-without-witnesses.md) was also archived;
+> checkpoints are absent from the current implementation.
 
 ## Context
 

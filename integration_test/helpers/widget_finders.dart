@@ -1,6 +1,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noetec/view/widgets/content_panel/pages_panel.dart';
 import 'package:noetec/view/widgets/editor/text_block_render_widget.dart';
 
 Finder findCreateVaultButton() => find.widgetWithText(FilledButton, 'Create Vault');
@@ -20,7 +21,7 @@ Finder findTabCloseButton(String title) => find.descendant(of: findTabWithTitle(
 Finder findTabUnsavedIndicator(String title) => find.descendant(of: findTabWithTitle(title), matching: find.byIcon(Icons.circle));
 
 // Pages panel
-Finder findPageInPanel(String name) => find.text(name);
+Finder findPageInPanel(String name) => find.descendant(of: find.byType(PagesPanel), matching: find.text(name));
 Finder findNewPageButton() => find.byTooltip('New Page');
 Finder findPageRenameField() => find.byType(TextField);
 

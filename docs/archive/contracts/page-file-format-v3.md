@@ -1,8 +1,8 @@
 # Noetec Markdown page file format
 
-> **Archived:** this was the format of the former Markdown prototype. New
-> vaults use [JSON page v4](../../contracts/page-file-format-v4.md); this
-> document is retained only as historical context.
+> **Archived:** this was the format of the former Markdown prototype. It was later
+> followed by the also archived [JSON page v4](page-file-format-v4.md); neither is
+> a current implementation requirement.
 
 **Contract revision: 3. Status: accepted for the existing prototype; archived as a target contract.**
 

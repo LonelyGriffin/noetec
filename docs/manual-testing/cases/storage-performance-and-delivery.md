@@ -14,6 +14,12 @@
 > `VerifiedStreamReader`, and a normal sync round with a cached-frontier filter
 > (sealed history below the cached head is not read). There is one storage
 > tuning threshold: active→sealed rotation at 1 MiB of covered bytes.
+>
+> **Journal-only note (2026-12-20):** the measurements below from 2026-12-14/15
+> predate live-page removal. A fresh journal-only `VaultWriter` measurement is
+> recorded separately below. The historical `JSON projections` row is retained
+> only as historical context; the current model writes no `pages/` files and saves
+> via `outbox + own head → blobs → journal → merge + index → complete`.
 
 ## How to reproduce
 
@@ -64,22 +70,43 @@ base).
 | isolated full replay (1202 tx) | 307 ms |
 | watcher scan (2 files) | 19 ms |
 
-## Current actual numbers (measured 2026-12-15, after eliminating full rebuild on cache hit)
+## Earlier actual numbers (measured 2026-12-15, after eliminating full rebuild on cache hit)
 
-| Metric | Value (current configuration) |
+| Metric | Value (configuration at that time) |
 |---|---|
 | save at tx 10 / 200 / 400 / 800 / 1200 (active segment grows to ~1 MiB) | 29.7 / 74.6 / 134.2 / 207.7 / **220.3 ms** |
 | **save with a small segment (24 KiB rotation threshold), tx 10 / 100 / 200 / 400** | **24.7 / 26.3 / 41.0 / 27.3 ms** — no O(history) growth from the index/cache |
 | Total time to build 1200 saves | **182.1 s** (debug JIT) |
 | One save after warm restart (tx 1201) | 376.5 ms |
 | `.sync` after history | **4 files, 1,046,973 bytes** (1,045,268-byte active segment, `state.json`, `users.json`, `devices/<userId>.json`) |
-| JSON projections | 1 file, 446 bytes |
+| Page JSON projections (historical 2026-12-15 run; removed in journal-only) | 1 file, 446 bytes (no live page projection files exist today) |
 | **Cold bootstrap of a NEW device** (fully completed bind + its first sync chain + persisted cache) | **927 ms**: 1 segment file (1,045,428 bytes) fetched+verified, **1201 tx** merged, fingerprint and cache matched the publisher |
 | **Warm restart** (cache hit, same completion boundaries) | **476 ms**, local segment reads: **2 files** (active head on bind and on the first round); sealed history below the head was not read; no full cache rebuild on a hit |
 | **Normal sync round** (warm, nothing new) | **18 ms**, 0 segment files fetched; while the head is actively growing, only the head file is read |
 | **Verified full replay** (verify + merge = the real cold path) | **706 ms** for 1202 transactions (linear) |
 | Watcher scan (2 files) | cold 16 ms → warm 17 ms |
 | Coverage gaps after building history | 0 |
+
+### Journal-only measurement (2026-12-20)
+
+The same profiling harness passed after live-page removal. These are debug JIT
+numbers on the same Windows host; they are a control measurement, not a benchmark
+with statistically significant repetition.
+
+| Metric | Journal-only result |
+|---|---|
+| Save at tx 10 / 200 / 400 / 800 / 1200, 1 MiB active segment | 20.0 / 61.1 / 99.1 / 183.6 / **223.8 ms** |
+| Save with 24 KiB rotation, tx 10 / 100 / 200 / 400 | 17.8 / 18.6 / 18.8 / **19.3 ms** |
+| Total time to build 1200 saves | **168.0 s** |
+| One save after warm restart (tx 1201) | 362.7 ms |
+| `.sync` after history | 4 files, 1,046,973 bytes |
+| Live `pages/` files | **0** |
+| Cold bootstrap of a new device | **918 ms**, 1 segment / 1,045,428 bytes, 1201 transactions |
+| Warm restart | **492 ms**, two reads of the active head; no sealed history reads |
+| Ordinary sync round without new data | **21 ms**, 0 fetched segments |
+| Verified full replay | **708 ms**, 1202 transactions |
+| Watcher scan | cold 19 ms → warm 17 ms |
+| Coverage gaps | 0 |
 
 ### Mechanism: why save no longer grows with history
 
@@ -190,8 +217,8 @@ Cold packing is NOT implemented: there is no measured evidence that it is needed
 
 1. **Coverage gap during partial delivery**: `materialize` with a cached
    position and missing middle segments detects the gap (contiguous floor <
-   cached position, including the local stream against durable head); previous
-   projections and the index are preserved; `historyCoverageGap` is set
+   cached position, including the local stream against durable head); the last
+   complete page state and the index are preserved; `historyCoverageGap` is set
    (explicit recovery pending); catch-up performs an idempotent re-materialize
    in the round. Fork/gap protection is not weakened; deleting the index is not
    used as a "solution".
@@ -204,8 +231,8 @@ Cold packing is NOT implemented: there is no measured evidence that it is needed
    it is a fork/gap as before).
 4. **Save in a gap is prohibited** (per review): `publishSave` is rejected with
    StateError BEFORE `beginPublication` — neither seq, outbox, nor the WAL
-   branch changes, and the index/projections are not overwritten; recovery of
-   already written outbox entries is not broken; the same save works after
+   branch changes, and merge state and the index are not overwritten; recovery
+   of already written outbox entries is not broken; the same save works after
    healing (regression test).
 5. **Sealed/active twin after rotation** (per review): a batch containing a
    sealed file and its leftover active copy (identical bytes and signature —

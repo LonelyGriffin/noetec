@@ -52,7 +52,7 @@ void main() {
   setUp(() {
     vaultSystem = createTestVaultSystem();
     pageSystem = PageSystem(_FakeIdService(), _FakeFileSystemService(), vaultSystem);
-    final page = PageEntity(id: 'page-1', relativePath: 'pages/page-1.noetec.json');
+    final page = PageEntity(id: 'page-1');
     pageSystem.openPages['page-1'] = page;
     pageSystem.activePageId.value = 'page-1';
   });

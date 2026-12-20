@@ -61,23 +61,4 @@ void main() {
     expect(before.toString(), again.toString());
     expect(monitor.warningThresholdMs, 60000);
   });
-
-  test('service records warnings and notifies, and can be configured per vault', () {
-    final service = HlcDriftService(ownStreamId: _ownStream);
-    var notifications = 0;
-    void listener() => notifications++;
-    service.addListener(listener);
-
-    final tx = _tx(_remoteStream, 1, DateTime.now().millisecondsSinceEpoch + 120000);
-    final warning = service.observe(tx);
-    expect(warning, isNotNull);
-    expect(service.warnings, hasLength(1));
-    expect(notifications, 1);
-
-    service.warningThresholdMs = 10;
-    expect(service.monitor.warningThresholdMs, 10);
-    expect(() => service.warningThresholdMs = -1, throwsArgumentError);
-
-    service.removeListener(listener);
-  });
 }

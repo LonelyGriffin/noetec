@@ -6,9 +6,8 @@
 import 'package:noetec/entity/page/schema/inline_value.dart';
 import 'package:noetec/service/json_values.dart';
 
-/// A typed block of the shared block schema
-/// (docs/contracts/page-file-format-v4.md §4, §5; STORAGE_REDESIGN_PLAN.md §5).
-/// The same shape is used by the page v4 projection and future sync payloads.
+/// A typed block of the shared block schema. The same shape is materialized
+/// from the journal and used by sync payloads.
 ///
 /// Structural placement is [parentId]: `null` means a direct child of the
 /// page root block, otherwise the value is the ID of another block in the

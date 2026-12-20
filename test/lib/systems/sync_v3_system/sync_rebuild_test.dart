@@ -3,17 +3,13 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Self-review regressions for the rebuild API: page projections are the
-// REAL page v4 format through PageV4Codec (root only in the envelope,
-// typed inline segments, canonical decode→encode), and a stream's cached
-// position only advances when every new transaction merges.
+// Regression checks for page materialization and cached stream positions.
 
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
-import 'package:noetec/systems/page_system/page_v4_codec.dart';
 import 'package:noetec/systems/stream_v3_system/segment_codec.dart';
 import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
 import 'package:noetec/systems/stream_v3_system/stream_positions.dart';
@@ -24,7 +20,7 @@ import 'package:noetec/systems/sync_v3_system/sync_rebuild.dart';
 import 'sync_v3_stage4_harness.dart';
 
 void main() {
-  test('projection bytes are real page v4: root in envelope only, canonical round trip', () async {
+  test('rebuilt page contains root properties and typed descendant blocks', () async {
     final tx1 = SyncTransaction(
       streamId: streamA1,
       seq: 1,
@@ -61,16 +57,11 @@ void main() {
     final page = rebuilder.rebuildPage(state, 'page-1')!;
     expect(page.rootProps['title'], 'Ideas');
 
-    final bytes = rebuilder.projectionBytes(page);
-    final decoded = PageV4Codec.decode(bytes);
-    expect(decoded.pageId, 'page-1');
-    expect(decoded.props?['title'], 'Ideas');
-    expect(decoded.blocks.map((block) => block.id), ['block-10'], reason: 'the page root never appears in blocks');
-    expect(decoded.blocks.single.parentId, isNull, reason: 'a direct child of the page root carries a null parent (page v4 §4)');
-    expect(decoded.blocks.single.segments!.single.type, 'text');
-    expect(decoded.blocks.single.segments!.single.fields['text'], 'hello');
-    // Canonical read/write identity (§14).
-    expect(PageV4Codec.encode(decoded), orderedEquals(bytes));
+    expect(page.pageId, 'page-1');
+    expect(page.blocks.map((block) => block.id), ['block-10']);
+    expect(page.blocks.single.parentId, isNull);
+    expect(page.blocks.single.segments!.single.type, 'text');
+    expect(page.blocks.single.segments!.single.fields['text'], 'hello');
   });
 
   test('rebuilder keeps the position when a transaction cannot merge; a rebuild with the causality fixed advances', () async {

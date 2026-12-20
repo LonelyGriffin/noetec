@@ -5,8 +5,8 @@
 
 // Typed reference to a content-addressed blob object
 // (docs/contracts/content-addressed-blobs-v1.md §1, §3). The reference is
-// part of the shared block/inline schema, so the page v4 projection and the
-// sync payload carry the same shape. The logical identity is the ordered
+// part of the shared block/inline schema, so materialized pages and sync
+// payloads carry the same shape. The logical identity is the ordered
 // pair (algorithm, hash); original filename, MIME, and every other
 // descriptive member are metadata, never identity. A reference authorizes
 // nothing by itself — authorship is bound by the signed transaction that

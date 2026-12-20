@@ -1,7 +1,7 @@
 # Manual Suites A, B, and C
 
-> Target JSON page v4 / sync v3 scenarios. Current implementation coverage is
-> not asserted.
+> Target journal-only / sync v3 scenarios. Automated coverage is summarized in
+> [README.md](README.md); inclusion here does not imply that every case is automated.
 
 The suites are cumulative: **A ⊂ B ⊂ C**. The suite column indicates the first
 suite that includes a case. For example, `B` means inclusion in B and C, while
@@ -16,6 +16,27 @@ profiles to be reused.
 - **A — 9 cases:** only rows marked `A`.
 - **B — 27 cases:** rows marked `A` and `B`.
 - **C — 29 cases:** all rows.
+
+## Known current blockers
+
+Suite A (9 cases) does not depend on `restoreFromSeed` happy-path recovery and
+can still pass 9/9.
+
+In suites **B** (27 cases) and **C** (29 cases), record these whole-case rows as
+`Blocked` with reason `restoreFromSeed owner trust binding pending dedicated fix`
+until the dedicated fix and verification land (see the section "Known current
+manual blockers" in [README.md](README.md)):
+
+- `ONB-005` — positive restore from a valid seed on a second owner device;
+- `ONB-008` — its step 3 performs that positive restore;
+- `VLT-003` — its precondition requires completed `ONB-005`.
+
+`ONB-006` steps 1–3 run today; its optional step 4 (positive restore after
+failed attempts) is omitted while the blocker is open and noted in the report's
+"Observations without a defect" section rather than given a separate case row.
+Suite membership and counts (**9 / 27 / 29**) do not change. Suites B and C
+cannot be reported `Passed` while those rows are `Blocked`; never relabel them
+`Not applicable` to hide a known blocker.
 
 ## Summary
 

@@ -4,6 +4,8 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+import 'package:noetec/systems/sync_v3_system/sync_v3_system.dart';
 import 'package:path/path.dart' as p;
 
 import 'pump_until.dart';
@@ -13,10 +15,17 @@ import 'widget_finders.dart';
 /// and waits (bounded, via [pumpUntilVaultOpen]) for the async create command
 /// to open it. Returns the vault's native filesystem path.
 Future<String> createVaultViaUi(WidgetTester tester, {required String vaultName, required String parentDir}) async {
-  await tester.tap(findCreateVaultButton());
-  await tester.pumpAndSettle();
-  await tester.enterText(findVaultNameField(), vaultName);
-  await tester.tap(findDialogCreateButton());
-  await pumpUntilVaultOpen(tester, expectedPath: p.join(parentDir, vaultName));
-  return p.join(parentDir, vaultName);
+  final sync = GetIt.instance<SyncV3System>();
+  sync.vaultCreatedOverride = (_) => true;
+  try {
+    await tester.tap(findCreateVaultButton());
+    await tester.pumpAndSettle();
+    await tester.enterText(findVaultNameField(), vaultName);
+    await tester.tap(findDialogCreateButton());
+    await pumpUntilVaultOpen(tester, expectedPath: p.join(parentDir, vaultName));
+    await pumpUntil(tester, () => findTabWithTitle('welcome').evaluate().isNotEmpty, what: 'welcome tab after vault creation');
+    return p.join(parentDir, vaultName);
+  } finally {
+    sync.vaultCreatedOverride = null;
+  }
 }

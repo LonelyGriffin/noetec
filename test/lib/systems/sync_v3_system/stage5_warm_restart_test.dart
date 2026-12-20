@@ -31,7 +31,6 @@ import 'package:noetec/entity/sync_tx/transaction_codec.dart';
 import 'package:noetec/entity/user/user_identity.dart';
 import 'package:noetec/service/canonical_json.dart';
 import 'package:noetec/service/crypto_service.dart';
-import 'package:noetec/service/page_v4_file_name.dart';
 import 'package:noetec/systems/index_system/index_store.dart';
 import 'package:noetec/systems/stream_v3_system/segment_file_publisher.dart';
 import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
@@ -186,7 +185,7 @@ void main() {
   });
 
   group('warm restart —', () {
-    test('own stream: sealed history below the cached head is NOT read; state and projections are identical', () async {
+    test('own stream: sealed history below the cached head is NOT read; materialized state is identical', () async {
       final registries = await buildRegistries();
       final vaultA = await createVault(Directory(tempDir.path), 'vaultA', registries.usersJson, registries.deviceJsons, registries.ownerKeys);
 
@@ -521,7 +520,7 @@ void main() {
         ownerPublicKey: registries.ownerKeys.publicKeyBase64Url,
       );
       final a = deviceA!;
-      final (:pageId, relativePath: _) = await a.sync.createPage(title: 'doomed');
+      final (:pageId) = await a.sync.createPage(title: 'doomed');
       final state = a.sync.mergeState;
       final doomedBlock = SyncV3MergeEngine().orderedChildren(state, pageId).single;
 
@@ -557,10 +556,8 @@ void main() {
       expect(_fingerprint(restarted.sync.mergeState), before, reason: 'the tombstone and its base metadata restored exactly');
       expect(restarted.sync.mergeState.block(doomedBlock).retired, isTrue, reason: 'the deleted block stays deleted');
       expect(restarted.sync.mergeState.block(doomedBlock).tombstone, isNotNull);
-      // The page projection was removed at delete time and stays removed.
-      final pagesDir = Directory(p.join(restarted.vaultRootPath, 'pages'));
-      final survivors = await pagesDir.list().where((e) => e is File).length;
-      expect(survivors, 1, reason: 'only the welcome page projection remains');
+      expect(restarted.sync.readPage(pageId), isNull);
+      expect(restarted.sync.listPages(), hasLength(1), reason: 'only the welcome page remains in the catalog');
     });
 
     test('a corrupt or schema-mismatched cache falls back to full replay; writer state and the unsaved branch are untouched', () async {
@@ -581,9 +578,7 @@ void main() {
 
       // An unsaved editing branch (durable WAL, no save): the cache reset
       // must never touch it.
-      final pagesDir = Directory(p.join(a.vaultRootPath, 'pages'));
-      File welcomeFile() => pagesDir.listSync().whereType<File>().singleWhere((f) => PageV4FileName.parse(p.basename(f.path))?.title == 'welcome');
-      final page = await a.pageSystem.loadPage(p.join('pages', p.basename(welcomeFile().path)));
+      final page = await a.pageSystem.loadPage(a.sync.listPages().singleWhere((page) => page.rootProps['title'] == 'welcome').pageId);
       final textBlock = page.rootBlocks.single as TextBlockEntity;
       final text = textBlock.computeAllSegmentsText();
       a.pageSystem.activePageId.value = page.id;
@@ -649,7 +644,7 @@ void main() {
       expect(_contentHeadValue(afterMismatch.sync.mergeState, blockId).toString(), contains('corrupt-v3'));
     });
 
-    test('crash after the journal but before the JSON still recovers with a warm cache present (even with a torn active file)', () async {
+    test('crash after the journal but before derived-state completion recovers with a warm cache and a torn active file', () async {
       final registries = await buildRegistries();
       final vaultA = await createVault(Directory(tempDir.path), 'vaultA', registries.usersJson, registries.deviceJsons, registries.ownerKeys);
 

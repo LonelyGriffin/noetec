@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Stage-7 reviewer regressions on the real production harness (real writer
-// state, segments, merge, projections, index over real temp vaults):
+// state, segments, merge, page materialization, index over real temp vaults):
 //  R1 remote merge-state survives a full restart without any new sync bytes
 //     (cached verification positions must protect, not filter, history);
 //  R2 a fully completed save clears the durable branch WAL (a restart must
@@ -16,10 +16,10 @@
 //     out of the in-flight transaction (gated segment publisher);
 //  R5 typed blocks and ref/blob/unknown inlines survive an unrelated text
 //     edit byte-for-byte;
-//  R6 a retired page root gets its projection removed (no panel resurrection);
-//  R8 a cross-page move rewrites BOTH the source and the destination
-//     projections (pre-merge owning pages ∪ post-merge), keeping the moved
-//     block's ID and its subtree stable.
+//  R6 a retired page root disappears from the readable catalog;
+//  R8 a cross-page move refreshes BOTH the source and the destination pages
+//     (pre-merge owning pages ∪ post-merge), keeping the moved block's ID and
+//     its subtree stable.
 
 // ignore: depend_on_referenced_packages
 import 'dart:async';
@@ -35,7 +35,6 @@ import 'package:noetec/entity/sync_tx/transaction.dart';
 import 'package:noetec/entity/sync_tx/transaction_codec.dart';
 import 'package:noetec/entity/user/user_identity.dart';
 import 'package:noetec/service/crypto_service.dart';
-import 'package:noetec/service/page_v4_file_name.dart';
 import 'package:noetec/systems/persistence_system/persistence_system.dart';
 import 'package:noetec/systems/stream_v3_system/segment_file_publisher.dart';
 import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
@@ -85,13 +84,10 @@ void main() {
   });
 
   Future<String> welcomePath(Stage7Device dev) async {
-    final pagesDir = Directory(p.join(dev.vaultRootPath, 'pages'));
-    await for (final entity in pagesDir.list()) {
-      if (entity is File && PageV4FileName.parse(p.basename(entity.path))?.title == 'welcome') {
-        return p.posix.join('pages', p.basename(entity.path));
-      }
+    for (final page in dev.sync.listPages()) {
+      if (page.rootProps['title'] == 'welcome') return page.pageId;
     }
-    throw StateError('no welcome projection');
+    throw StateError('no welcome page');
   }
 
   Future<void> typeAtEnd(Stage7Device dev, String pageId, String blockId, String text) async {
@@ -149,7 +145,7 @@ void main() {
       await saveContentEdit(deviceB, blockIdB, 'REMOTE-CONTENT-FROM-B');
       final round = await a.sync.runSyncRound();
       expect(round!.failures, isEmpty);
-      expect(await _projectionText(a), contains('REMOTE-CONTENT-FROM-B'));
+      expect(await _pageText(a), contains('REMOTE-CONTENT-FROM-B'));
       final remoteTxCount = a.sync.mergeState.appliedStreamHead(StreamId(userId, dev2).canonical);
       expect(remoteTxCount, greaterThanOrEqualTo(1));
 
@@ -183,7 +179,7 @@ void main() {
         remoteTxCount,
         reason: 'the verified frontier survives without caching transaction history',
       );
-      expect(await _projectionText(restarted), contains('REMOTE-CONTENT-FROM-B'));
+      expect(await _pageText(restarted), contains('REMOTE-CONTENT-FROM-B'));
       // And A's own stream is still intact (no fork from the materialization).
       expect(restarted.sync.writerState!.ownHead.lastSeq, 1);
     });
@@ -328,7 +324,7 @@ void main() {
       const target = '11111111-2222-3333-4444-555555555555';
       final created = await _createTypedPage(dev);
 
-      final page = await dev.pageSystem.loadPage(await _pagePath(dev, created.pageId));
+      final page = await dev.pageSystem.loadPage(created.pageId);
       final typed = page.blocks[created.blockId]! as TextBlockEntity;
       expect(typed.wireType, 'task');
 
@@ -353,17 +349,13 @@ void main() {
       expect(value[2]['text'], 'mystery');
       expect(tx.changes.any((change) => change is FieldValueChange && change.field == 'type'), isFalse);
 
-      // The projection agrees.
-      final raw = await _pageRaw(dev, created.pageId);
-      expect(raw, isNotNull);
-      final projection = jsonDecode(raw!) as Map<String, Object?>;
-      final blocks = (projection['blocks'] as List).cast<Map<String, Object?>>();
-      final typedProjection = blocks.firstWhere((block) => block['id'] == created.blockId);
-      expect(typedProjection['type'], 'task');
-      expect((typedProjection['props'] as Map)['status'], 'doing');
-      final segments = (typedProjection['segments'] as List).cast<Map<String, Object?>>();
-      expect(segments[1], {'type': 'text', 'text': 'plain'});
-      expect(segments[2]['foo'], 'bar');
+      final typedPage = dev.sync.readPage(created.pageId)!.blocks.single;
+      expect(typedPage.type, 'task');
+      expect(typedPage.props?['status'], 'doing');
+      final segments = typedPage.segments!;
+      expect(segments[1].type, 'text');
+      expect(segments[1].fields['text'], 'plain');
+      expect(segments[2].fields['foo'], 'bar');
     });
 
     test('R7: closing a page while its save is in flight is NOT an editor delete', () async {
@@ -410,12 +402,12 @@ void main() {
       expect(restarted.persistence.saveStateOf(reopened.id).value.state, PageSaveState.clean);
     });
 
-    test('R6: a retired page root gets its projection removed', () async {
+    test('R6: a retired page root disappears from the readable catalog', () async {
       device = await bind(Directory(p.join(tempDir.path, 'vault')));
       final dev = device!;
 
       final created = await dev.sync.createPage(title: 'doomed');
-      expect(await _pageRaw(dev, created.pageId), isNotNull);
+      expect(dev.sync.readPage(created.pageId), isNotNull);
       final paragraphId = SyncV3MergeEngine().orderedChildren(dev.sync.mergeState, created.pageId).single;
 
       // Delete the page as one signed transaction: one independent delete
@@ -433,7 +425,7 @@ void main() {
         txId: txId,
       );
 
-      expect(await _pageRaw(dev, created.pageId), isNull);
+      expect(dev.sync.readPage(created.pageId), isNull);
       expect(dev.sync.mergeState.blocks[created.pageId]!.retired, isTrue);
       expect(dev.sync.mergeState.blocks[paragraphId]!.retired, isTrue);
 
@@ -448,19 +440,14 @@ void main() {
       }
     });
 
-    test('R8: a cross-page move rewrites BOTH projections and keeps the block ID stable', () async {
+    test('R8: a cross-page move updates both readable pages and keeps the block ID stable', () async {
       device = await bind(Directory(p.join(tempDir.path, 'vault')));
       final dev = device!;
 
-      final (pageId: targetId, relativePath: _) = await dev.sync.createPage(title: 'target');
-      // Use the pre-existing welcome page as the source: it holds one
-      // paragraph whose subtree (one child block) we move cross-page.
-      final welcome = await welcomeProjection(dev);
-      final sourceId = welcome.$1;
+      final target = await dev.sync.createPage(title: 'target');
+      final targetId = target.pageId;
+      final sourceId = await welcomePageId(dev);
       final paragraphId = SyncV3MergeEngine().orderedChildren(dev.sync.mergeState, sourceId).single;
-
-      // A child block under the paragraph, so the move must carry the whole
-      // subtree (the paragraph's stable ID plus its child).
       final childId = dev.ids.generateId();
       {
         final store = dev.sync.writerState!;
@@ -481,14 +468,11 @@ void main() {
           txId: txId,
         );
       }
-      final sourceBefore = await _pageRaw(dev, sourceId);
-      expect(sourceBefore, contains(paragraphId));
-      expect(sourceBefore, contains(childId));
-      final targetBefore = await _pageRaw(dev, targetId);
-      expect(targetBefore, isNotNull);
+      bool containsBlock(String pageId, String blockId) => dev.sync.readPage(pageId)!.blocks.any((block) => block.id == blockId);
+      expect(containsBlock(sourceId, paragraphId), isTrue);
+      expect(containsBlock(sourceId, childId), isTrue);
+      expect(containsBlock(targetId, paragraphId), isFalse);
 
-      // The cross-page move: one PlacementChange of the paragraph from the
-      // source page to the target page.
       final base = dev.sync.captureBase(paragraphId);
       final store = dev.sync.writerState!;
       final txId = TransactionId(dev.streamId, store.ownHead.lastSeq + 1);
@@ -498,18 +482,10 @@ void main() {
         txId: txId,
       );
 
-      // The DESTINATION projection carries the moved subtree under its
-      // STABLE block IDs...
-      final targetAfter = (await _pageRaw(dev, targetId))!;
-      expect(targetAfter, contains(paragraphId), reason: 'the moved block keeps its stable ID');
-      expect(targetAfter, contains(childId), reason: 'the child subtree moved with its parent');
-      expect(targetAfter, contains('child-of-paragraph'));
-      // ...and the SOURCE projection was rewritten too: the block must not
-      // linger there until the next bind or remote round.
-      final sourceAfter = (await _pageRaw(dev, sourceId))!;
-      expect(sourceAfter, isNot(sourceBefore));
-      expect(sourceAfter, isNot(contains(paragraphId)), reason: 'the source page no longer lists the moved block');
-      expect(sourceAfter, isNot(contains(childId)), reason: 'the source page no longer lists the moved subtree');
+      expect(containsBlock(targetId, paragraphId), isTrue);
+      expect(containsBlock(targetId, childId), isTrue);
+      expect(containsBlock(sourceId, paragraphId), isFalse);
+      expect(containsBlock(sourceId, childId), isFalse);
     });
     test('R9: closing and reopening a dirty page restores the latest branch in the same process', () async {
       device = await bind(Directory(p.join(tempDir.path, 'vault')));
@@ -543,7 +519,7 @@ void main() {
       final head = dev.sync.writerState!.ownHead.lastSeq;
       final entries = dev.sync.writerState!.activeSegmentEntries().length;
 
-      expect(await dev.sync.renamePage(page.id, 'welcome'), path);
+      await dev.sync.renamePage(page.id, 'welcome');
       expect(dev.sync.writerState!.ownHead.lastSeq, head);
       expect(dev.sync.writerState!.activeSegmentEntries().length, entries);
       expect(dev.sync.writerState!.pendingPublications(), isEmpty);
@@ -586,28 +562,7 @@ final class _GatePublisher implements SegmentPublisher {
   }
 }
 
-Future<String> _projectionText(Stage7Device dev) async => await _pageRaw(dev, (await welcomeProjection(dev)).$1) ?? '';
-
-Future<String?> _pageRaw(Stage7Device dev, String pageId) async {
-  final pagesDir = Directory(p.join(dev.vaultRootPath, 'pages'));
-  if (!await pagesDir.exists()) return null;
-  await for (final entity in pagesDir.list()) {
-    if (entity is File && p.basename(entity.path).endsWith('.$pageId${PageV4FileName.extension}')) {
-      return await entity.readAsString();
-    }
-  }
-  return null;
-}
-
-Future<String> _pagePath(Stage7Device dev, String pageId) async {
-  final pagesDir = Directory(p.join(dev.vaultRootPath, 'pages'));
-  await for (final entity in pagesDir.list()) {
-    if (entity is File && p.basename(entity.path).endsWith('.$pageId${PageV4FileName.extension}')) {
-      return p.posix.join('pages', p.basename(entity.path));
-    }
-  }
-  throw StateError('no projection for $pageId');
-}
+Future<String> _pageText(Stage7Device dev) => welcomePageText(dev);
 
 /// Creates a page whose block carries a non-paragraph type, props, and
 /// ref/unknown inlines, through the real save pipeline.

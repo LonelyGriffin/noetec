@@ -12,6 +12,7 @@ import 'package:noetec/entity/vault.dart';
 import 'package:noetec/service/device_service.dart';
 import 'package:noetec/service/file_system_service.dart';
 import 'package:noetec/service/id_service.dart';
+import 'package:noetec/systems/storage_engine/storage_ports.dart';
 import 'package:noetec/systems/vault/closing_event.dart';
 import 'package:noetec/systems/vault/vault_repository.dart';
 import 'package:path/path.dart' as p;
@@ -43,7 +44,7 @@ class InvalidVaultException implements Exception {
   String toString() => 'InvalidVaultException: no valid vault found at $path';
 }
 
-class VaultSystem {
+class VaultSystem implements StorageVaultLifecycle {
   VaultSystem(this._fileSystem, this._repository, this._ids, this._deviceService, {required this.onVaultCreated});
 
   final IFileSystemService _fileSystem;
@@ -54,12 +55,22 @@ class VaultSystem {
   final Logger _log = Logger('VaultSystem');
 
   final currentVault = CustomValueNotifier<VaultEntity?>(null);
+
+  @override
+  VaultEntity? get openVault => currentVault.value;
+
+  @override
+  void addVaultListener(void Function() listener) => currentVault.addListener(listener);
+
+  @override
+  void removeVaultListener(void Function() listener) => currentVault.removeListener(listener);
   final recentVaults = ListNotifier<VaultEntity>();
 
   final StreamController<ClosingEvent> _closingController = StreamController<ClosingEvent>.broadcast();
   Stream<ClosingEvent> get closing => _closingController.stream;
 
   final StreamController<VaultEntity> _vaultCreatedController = StreamController<VaultEntity>.broadcast();
+  @override
   Stream<VaultEntity> get vaultCreated => _vaultCreatedController.stream;
 
   /// Owner bootstrap, invoked at the end of vault creation after the new vault
@@ -166,7 +177,6 @@ class VaultSystem {
   Future<VaultEntity> _createVaultUpToBootstrap(({String parentPath, String vaultName}) params, String directoryPath) async {
     final noetecDir = p.join(directoryPath, '.noetec');
     await _fileSystem.createDirectory(noetecDir);
-    await _fileSystem.createDirectory(p.join(directoryPath, 'pages'));
     // The sync v3 layout (STORAGE_REDESIGN_PLAN.md §4): only `.sync` is
     // shared. There is no `.sync/pages` and no authoritative Markdown: the
     // welcome page arrives later as a signed journal transaction after the
@@ -212,7 +222,6 @@ class VaultSystem {
       throw InvalidVaultException(directoryPath);
     }
 
-    await _fileSystem.createDirectory(p.join(directoryPath, 'pages'));
     // The sync v3 shared layout may be missing in a vault whose external
     // sync has not delivered it yet; the local directories are created (they
     // are also the publish targets of this device).

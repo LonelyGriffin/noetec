@@ -100,7 +100,7 @@ void main() {
         await tester.tap(findPagesPanelButton());
         await tester.pumpAndSettle();
 
-        final secondPage = find.textContaining('second');
+        final secondPage = findPageInPanel('second');
         await tester.ensureVisible(secondPage);
         await tester.tap(secondPage);
         await tester.pumpAndSettle();

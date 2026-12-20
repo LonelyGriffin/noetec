@@ -10,40 +10,9 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 
-final class FileEntry {
-  final String name;
-  final String path;
-  final bool isDirectory;
-  final DateTime? lastModified;
+import 'file_system_port.dart';
 
-  const FileEntry({required this.name, required this.path, required this.isDirectory, this.lastModified});
-}
-
-abstract interface class IFileSystemService {
-  Future<bool> directoryExists(String path);
-
-  Future<void> createDirectory(String path);
-
-  Future<String> readFile(String path);
-
-  Future<void> writeFile(String path, String content);
-
-  Future<bool> fileExists(String path);
-
-  Future<String?> pickDirectory();
-
-  Future<List<FileEntry>> listDirectory(String path);
-
-  Future<void> deleteFile(String path);
-
-  Future<void> deleteDirectory(String path);
-
-  Future<void> renameFileOrDirectory(String oldPath, String newPath);
-
-  Stream<FileEntry> watchDirectory(String path, {Duration pollInterval = const Duration(seconds: 5)});
-
-  Future<void> appendToFile(String path, String content);
-}
+export 'file_system_port.dart';
 
 class FileSystemServiceImpl implements IFileSystemService {
   @override

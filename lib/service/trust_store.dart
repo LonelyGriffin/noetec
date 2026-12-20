@@ -8,7 +8,7 @@ import 'dart:convert';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 
-import 'file_system_service.dart';
+import 'file_system_port.dart';
 import 'per_vault_lock.dart';
 
 /// The trust-store identifier of the vault owner key.

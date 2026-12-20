@@ -12,9 +12,9 @@ import 'package:path/path.dart' as p;
 
 import '../entity/user/user_identity.dart';
 import 'crypto_service.dart';
-import 'file_system_service.dart';
+import 'file_system_port.dart';
 import 'id_service.dart';
-import 'secure_key_store.dart';
+import 'secure_key_store_port.dart';
 
 /// A freshly created user identity.
 ///

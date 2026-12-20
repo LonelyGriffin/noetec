@@ -15,61 +15,99 @@ as development goes on.
 
 ## 🔨 Prototype (alpha version)
 
-Getting the app to a usable prototype for windows and android. Plan to test and use only yourself
+Getting the app to a usable prototype on Windows, the platform verified so far.
+Plan to test and use it only myself for now.
 
 - ✅ Foundation
-  - ✅ Vault management — create/open new block-centric JSON v4 vaults
-  - ✅ Block-based page model with stable block IDs
-  - ✅ Vault-wide signed journal with durable unsaved-branch WAL and crash recovery
+  - ✅ Vault management — create/open block-centric journal-only vaults (no legacy-vault migration)
+  - ✅ Block-based page model with stable page and block IDs
+  - ✅ Vault-wide signed journal in `.sync` as the sole source of saved data, with durable unsaved-branch WAL and crash recovery
   - ✅ Local-first, offline-first operation
 - 🔨 Basic editor functionality
-  - ✅ Basic page/block editor — create, edit, and rename pages
+  - ✅ Basic page/block editor — create, edit, and rename pages by stable page ID
   - ✅ Text editing — selection, clipboard, IME/keyboard/pointer input
-  - 🔨 Editor block coverage and JSON v4 round-trip
+  - 🔨 Editor block coverage and round-trip
     - ✅ Text paragraph
     - 🔨 Link
     - 🔜 Header
 - 🔨 Basic sync & user system
   - ✅ Device and user identity with signed registries
-  - 🔨 File-based sync engine — saved-state merge, verification, and recovery; hardening continues
+  - 🔨 Signed journal sync engine — saved-state merge, verification, and recovery; hardening continues
   - 🔨 Manual conflict resolution — merge/resolution engine exists; visual resolution UX remains
   - 🔨 End-to-end sync hardening and verification
-- ⏳ QoL & UI/UX 
+  - 🔜 Seed recovery must establish owner trust binding — [BACKLOG-001](backlog/BACKLOG-001-restore-seed-owner-trust.md)
+- ⏳ QoL & UI/UX
   - ⏳ Rework the prototype UI into a polished, friendly interface
   - ⏳ Quality-of-life improvements — smoother editing, shortcuts, visual feedback
   - ⏳ User scope settings
   - ⏳ Onboarding and empty states for new users
-- ⏳ Android adaptation 
-  - ⏳ Adapt the app for Android (phones and tablets)
-  - ⏳ Android e2e tests
 - ⏳ Polishing and release
-  - ⏳ Expand the integration test suite for the prototype scope
+  - ⏳ Expand the integration test suite for the prototype scope (currently 5 Windows integration files)
   - ⏳ Refactoring and polish app architecture
   - ⏳ Polish and stabilize the prototype behavior
 
-## ✅ Storage redesign (page v4 / sync v3)
+## ✅ Storage redesign (sync v3)
 
-The core redesign is implemented end to end for new vaults. Hardening and daily-use
-validation continue in the prototype phase above. Legacy vaults are not migrated.
-See the [implementation history](../../STORAGE_REDESIGN_PLAN.md).
+The state-based sync v3 core is implemented for new vaults; journal-only storage
+has since replaced live page files. Legacy vaults are not migrated. See the
+[storage redesign history](../../STORAGE_REDESIGN_PLAN.md).
 
-- ✅ Block-centric vault model and canonical JSON page projections
-  - ✅ Strict JSON v4 codec with title + full-ID filenames; no legacy-vault migration
+- ✅ Block-centric vault model
   - ✅ Global block placements, occurrences, and atomic cross-page transactions
 - ✅ Vault-wide state-based synchronization
   - ✅ Field versions, explicit conflict resolutions, equivalent versions, and structural conflicts
   - ✅ Per-device segmented streams with one end seal per file
   - ✅ Irreplaceable local writer state, durable outbox, and partial-write recovery
 - ✅ Content-addressed whole-file attachments
-- ✅ Separate local writer-state and rebuildable SQLite-index databases
-- ✅ End-to-end activation for new vaults only, without competing v2/v3 authorities
+- ✅ Separate irreplaceable writer-state database (`.noetec/state.sqlite`) and rebuildable SQLite index/cache (`.noetec/cache/`)
+- ✅ End-to-end activation for new vaults only, without competing legacy authorities
+
+## ✅ Journal-only modular monolith
+
+Implemented and verified on Windows. The signed open journal in `.sync` is the
+only source of saved data. Live `pages/*.noetec.json` projections and
+`PageV4Codec` are removed; pages are domain objects materialized from merge
+state. Catalog, sessions, rename, and references use stable page IDs. Old vaults
+and sessions are not migrated. See [ADR 0016](../decisions/0016-journal-only-modular-monolith.md)
+and the [journal-only plan](../../JOURNAL_ONLY_ENGINE_PLAN.md).
+
+- ✅ Modular monolith engine inside the existing package
+  - ✅ Pure-Dart `VaultWriter` owns storage lifecycle, saves, sync rounds, merge/index, conflict resolution, recovery, and materialized pages without importing Flutter UI
+  - ✅ Read-only `VaultReader` opens with an explicit trust anchor and has no side effects (no local identity, writer state, directory creation, or vault modification)
+  - ✅ Application adapter (`SyncV3System`) translates engine events into existing reactive UI state; no parallel orchestration path
+- ✅ Durable save chain: `outbox + own head → blobs → journal → merge + index → complete`
+- ✅ Local storage boundaries
+  - ✅ `.noetec/state.sqlite` holds irreplaceable writer state and unsaved branches
+  - ✅ `.noetec/cache/` is rebuildable from verified history; deleting the cache rebuilds it without changing device identity
+- ✅ Lost writer-state recovery surface
+  - ✅ `Start a new device identity` is offered only for confirmed writer-state loss; it registers a new device ID and a new stream from seq 1 while preserving journal history
+  - ✅ Other storage errors expose selectable error text and `Copy error` without offering a new device identity
+- ✅ Path-free page identity and sessions
+  - ✅ Pages materialize for editor and catalog directly from merge state; no `pages/` files are written
+  - ✅ `.noetec/session.json` stores `open_page_ids` and `active_page_id`
+- ✅ Windows verification and M2 acceptance
+  - ✅ Automated baseline: 507 unit tests and 5 Windows integration files (`editor_interaction_test.dart`, `saved_restart_test.dart`, `unsaved_restart_test.dart`, `user_device_management_test.dart`, `storage_recovery_test.dart`)
+  - ✅ `storage_recovery_test.dart` covers `.noetec/cache/` deletion and `state.sqlite` loss with `Start a new device identity`
+  - ✅ M2 accepted by the user based on automated tests; a real OS force-kill check was also verified manually (integration tests recreate the app inside the harness rather than killing the OS process)
+
+## ⏳ Independent tooling and data portability (future)
+
+None of the capabilities below are implemented today. The in-process read-only
+`VaultReader` module exists, but standalone verification/export tools, a user
+CLI, import/export, and MCP are still future work.
+
+- ⏳ Independent verify/export — standalone tools built on the engine module to verify vault journals and export readable content outside the Flutter app
+- ⏳ User CLI for verification, export, and related operations
+- ⏳ Import/export — Markdown and other user-facing import/export formats
+- ⏳ MCP server and skills on top of the engine API
+- ⏳ Checkpoints — separately designed replay optimization; current bootstrap/catch-up replays verified journal history with a rebuildable warm cache
 
 ## ⏳ Expansion (beta version)
 
 An app with rich functionality and full features. I'm planning to test it out with a small, close circle of people.
 
 - ⏳ Full block editor and text-format interoperability
-  - ⏳ Extend the editor to full block coverage, with Markdown import/export
+  - ⏳ Extend the editor to full block coverage, with Markdown import/export (future, currently unimplemented)
     - ⏳ lists
     - ⏳ tasks (simple checkboxes)
     - ⏳ code
@@ -80,7 +118,7 @@ An app with rich functionality and full features. I'm planning to test it out wi
   - ⏳ Slash-commands
   - ⏳ Embeds
   - ⏳ Mathematics formulas
-- ✅ Core derived SQLite index and warm-restart cache
+- ✅ Core rebuildable derived SQLite index and warm-restart cache
 - ⏳ Meta-properties — status, start/end dates, custom properties
 - ⏳ Search
 - ⏳ Block references and backlinks
@@ -90,7 +128,7 @@ An app with rich functionality and full features. I'm planning to test it out wi
 - ⏳ Built-in calendar
 - ⏳ Agenda views
 - ⏳ Board canvas
-- ⏳ Query blocks   
+- ⏳ Query blocks
   - ⏳ Outliner
   - ⏳ Table
   - ⏳ Kanban
@@ -99,12 +137,14 @@ An app with rich functionality and full features. I'm planning to test it out wi
 
 ## ⏳ Sync & collaboration (release candidate)
 
-To create an app that fits a wide audience and different use cases.
+To create an app that fits a wide audience and different use cases. Server
+sync, P2P transport, and live collaboration are deferred and are not
+implemented today; devices currently exchange `.sync` contents as files.
 
 - ⏳ Server-based sync — self-hosted or hosted durable replica and central services, with the same verified client-side merge
 - ⏳ Teams, roles, and access control (requires server sync)
 - ⏳ Peer-to-peer sync — devices synchronize directly
-- ⏳ Real-time co-editing via CRDT
+- ⏳ Live collaboration — real-time co-editing (deferred; approach to be designed)
 - ⏳ Plugins ecosystem
 
 ## ⏳ Public Documentation
@@ -118,6 +158,15 @@ The public-facing material that makes the app discoverable and usable.
 
 ## ⏳ Cross platform adaptation
 
-- ⏳ IOS
+Windows is the verified platform. Android, macOS, and iOS are architectural
+targets without build-confirmed support; each platform's build and verification
+work is a separate future task.
+
+- ⏳ Android
+  - ⏳ Android build, SQLite packaging, lifecycle/IME/runtime checks, and platform adapters
+  - ⏳ Android e2e tests on emulators or devices
+- ⏳ macOS
+  - ⏳ macOS build, SQLite packaging, and sandbox/key/file coordination checks
+- ⏳ iOS
+  - ⏳ iOS build, SQLite packaging, and key/file coordination and device checks
 - ⏳ Linux
-- ⏳ MacOS

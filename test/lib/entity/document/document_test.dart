@@ -9,7 +9,7 @@ class MutableBlock extends BlockEntity {
 
 void main() {
   group('DocumentEntity.addBlock', () {
-    PageEntity newDoc() => PageEntity(id: 'doc', relativePath: 'pages/doc.noetec.json');
+    PageEntity newDoc() => PageEntity(id: 'doc');
 
     test('inserts blocks at the requested positions', () {
       final doc = newDoc();
@@ -40,7 +40,7 @@ void main() {
   });
 
   group('DocumentEntity.removeBlock', () {
-    PageEntity newDoc() => PageEntity(id: 'doc', relativePath: 'pages/doc.noetec.json');
+    PageEntity newDoc() => PageEntity(id: 'doc');
 
     test('removes root and child blocks', () {
       final doc = newDoc();
@@ -101,7 +101,7 @@ void main() {
 
   group('DocumentEntity.flatBlockIds', () {
     test('returns depth-first order across roots and nesting', () {
-      final doc = PageEntity(id: 'doc', relativePath: 'pages/doc.noetec.json');
+      final doc = PageEntity(id: 'doc');
       final p1 = MutableBlock(id: 'p1');
       final p2 = MutableBlock(id: 'p2');
       final c1 = MutableBlock(id: 'c1', parentId: 'p1');

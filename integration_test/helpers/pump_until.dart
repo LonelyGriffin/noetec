@@ -29,7 +29,7 @@ Future<void> pumpUntil(WidgetTester tester, bool Function() condition, {Duration
 
 /// Waits (bounded) for the async vault-create command to open the vault at
 /// [expectedPath] (router -> `/editor`), AND for the storage runtime to
-/// finish binding (writer state, journal rebuild, welcome projection) — a
+/// finish binding (writer state, journal rebuild, welcome page) — a
 /// "vault is open" in the sync v3 pipeline means its storage is ready.
 ///
 /// [expectedPath] is a native filesystem path; matching uses [p.equals] so a

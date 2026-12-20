@@ -9,9 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/service/canonical_json.dart' as cj;
 
 /// `canonicalJson` is the thin sync-facing facade over the shared strict JSON
-/// primitives (service/strict_json.dart); page v4 projections and sync
-/// signing inputs therefore use one escaping profile, one key ordering, and
-/// one number model. Old v2 wire bytes are intentionally not pinned.
+/// primitives (service/strict_json.dart). All signing inputs use one escaping
+/// profile, one key ordering, and one number model. Old v2 wire bytes are not pinned.
 void main() {
   String encode(Object? value) => utf8.decode(cj.canonicalJson.encode(value));
 

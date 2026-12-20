@@ -29,7 +29,7 @@ The goal is a convenient tool for everyday notes, a personal knowledge base, and
 - synchronization across devices;
 - collaborative editing and access controls.
 
-Your data should not be locked inside the app. Noetec stores it in unencrypted files, and import and export will remain core parts of the product.
+Your data should not be locked inside the app. Noetec stores saved notes in an open, documented, unencrypted signed journal and materializes pages from it without maintaining live page files. Built-in import/export and standalone verification/export tools are not implemented yet; they remain core product goals.
 
 ## Project status
 

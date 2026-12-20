@@ -16,8 +16,10 @@ import 'package:noetec/entity/vault.dart';
 import 'package:noetec/systems/index_system/index_models.dart';
 import 'package:noetec/systems/index_system/index_store.dart';
 import 'package:noetec/systems/index_system/index_worker.dart';
+import 'package:noetec/systems/storage_engine/storage_ports.dart';
 import 'package:noetec/systems/stream_v3_system/segment_codec.dart';
 import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
+
 import 'package:noetec/systems/sync_v3_system/merge_state.dart';
 import 'package:noetec/systems/sync_v3_system/sync_discovery.dart';
 import 'package:noetec/systems/sync_v3_system/sync_v3_watcher.dart';
@@ -40,7 +42,7 @@ enum IndexSystemStatus {
 }
 
 /// The derived-index system facade.
-class IndexSystem {
+class IndexSystem implements StorageIndex {
   /// When [vaultSystem] is provided the system binds itself to the open
   /// vault automatically; when omitted it stays manual ([openForVault]).
   /// [runnerFactory] overrides runner creation (tests); a FRESH runner must
@@ -68,6 +70,7 @@ class IndexSystem {
   /// the vault's storage before the index is open (the sync v3 runtime) await
   /// this; it completes when the current bind attempt finishes, whether it
   /// succeeded or not.
+  @override
   Future<void> get ready {
     final pending = _bindFuture;
     if (pending != null) return pending;
@@ -111,9 +114,14 @@ class IndexSystem {
 
   /// Raw journal-area events of the bound watcher (stage 7 hooks the sync
   /// pipeline here; the index itself only needs the accepted revisions).
+  @override
   Stream<SyncFileEvent> get journalEvents => _journalEvents.stream;
 
+  @override
   bool get isBound => _runner != null && !_closing;
+
+  @override
+  String? get storageIndexError => lastError.value;
 
   String? get indexFilePath => _indexFilePath;
 
@@ -147,6 +155,7 @@ class IndexSystem {
   /// configured), opens `.noetec/cache/index.sqlite` inside it, and starts
   /// the sync v3 watcher over the vault's `.sync` area. Failures are
   /// reported through [status]/[lastError] and the log — never rethrown.
+  @override
   Future<void> openForVault(String vaultRoot) {
     final request = ++_lifecycleSeq;
     _closing = true;
@@ -232,7 +241,7 @@ class IndexSystem {
 
   /// The safe, supported reset: deletes ONLY the disposable index file
   /// (and its WAL/SHM companions) and reopens an empty index. Writer state
-  /// (`.noetec/state.sqlite`), the journal, projections, and unsaved
+  /// (`.noetec/state.sqlite`), the journal, and unsaved
   /// branches are untouched — losing the index loses optimization and the
   /// cached remote positions (accepted rollback risk, §10), never data.
   Future<void> resetIndex() {
@@ -313,6 +322,7 @@ class IndexSystem {
   /// rebuild: bind, recovery, coverage-gap heal). Cached stream positions are
   /// preserved; the normalized merge-state cache is written atomically with
   /// the derived tables.
+  @override
   Future<IndexRebuildSummary> rebuildFromState(MergeState state, {List<IndexSegment> segments = const [], Set<String> availableBlobs = const {}}) async {
     _requireBound();
     status.value = IndexSystemStatus.indexing;
@@ -332,6 +342,7 @@ class IndexSystem {
 
   /// Incrementally applies transactions to affected blocks and related rows.
   /// State, cache and supplied [positions] commit in one SQL transaction.
+  @override
   Future<IndexRebuildSummary> applyTransactions({
     required MergeState state,
     required List<SyncTransaction> applied,
@@ -401,6 +412,7 @@ class IndexSystem {
   Future<List<Occurrence>> occurrencesOf(String blockId) => _run(IndexOccurrencesCommand(blockId));
 
   /// The cached remote verification positions (§10).
+  @override
   Future<List<IndexStreamPosition>> positions() => _run(const IndexPositionsCommand());
 
   /// The compact merge-state cache of the last successful rebuild, or `null`
@@ -408,6 +420,7 @@ class IndexSystem {
   /// result is REBUILDABLE state, never an authority: a caller that
   /// cannot prove it consistent with the verified bytes and the cached
   /// positions MUST ignore it and fully materialize from the journal.
+  @override
   Future<MergeState?> loadMergeStateCache() async {
     if (!isBound) {
       await ready;
@@ -424,6 +437,7 @@ class IndexSystem {
   /// Replaces the cached remote verification positions (§10): the pipeline
   /// advanced them during a live sync round and the cache survives restarts,
   /// so stale deliveries can never roll accepted state back.
+  @override
   Future<void> savePositions(List<IndexStreamPosition> positions) => _run(IndexSavePositionsCommand(positions));
 
   Future<void> dispose() async {

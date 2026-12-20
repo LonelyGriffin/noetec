@@ -211,7 +211,6 @@ void main() {
 
     final stats = await _dirStats(devA.syncRootPath);
     final head = devA.sync.writerState!.ownHead;
-    final pagesBytes = await _dirStats(p.join(devA.vaultRootPath, 'pages'));
     final segmentFiles = <String>[
       for (final entity in Directory(p.join(devA.syncRootPath, 'streams', devA.streamId.canonical)).listSync())
         if (entity is File) p.basename(entity.path),
@@ -408,7 +407,6 @@ void main() {
     print('.sync area: ${stats.files} files, ${stats.bytes} bytes');
     print('segments of the own stream: ${segmentFiles.join(', ')}');
     print('active head: ${head.activeSegmentId} (head seq ${head.lastSeq}, covered ${head.activeCoveredBytes} bytes)');
-    print('pages projections: ${pagesBytes.files} files, ${pagesBytes.bytes} bytes');
     print('');
     print(
       'merge-state compactness: ${stateA.blocks.length} blocks, $heads head value records, '

@@ -19,9 +19,10 @@ behavior. ADRs explain the choices without duplicating those requirements.
 
 | ADR | Topic |
 |---|---|
-| [0011](0011-block-centric-json-storage.md) | Block-centric vault, stable identities, occurrences, and JSON page projections |
+| [0011](0011-block-centric-json-storage.md) | Block-centric vault, stable identities, occurrences, and journal-materialized pages |
 | [0014](0014-content-addressed-blobs.md) | Content-addressed immutable whole-file attachments |
 | [0015](0015-local-sqlite-index.md) | Separate local writer state and rebuildable SQLite index |
+| [0016](0016-journal-only-modular-monolith.md) | Journal-only storage and in-package read/write engine module (implemented) |
 
 ### Synchronization, identity, and security
 

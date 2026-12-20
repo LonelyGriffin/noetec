@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Deep equality and hashing over JSON-shaped values (maps, lists, scalars).
-// Shared by the page v4 domain schema and future sync payload types.
+// Shared by the page domain schema and sync payload types.
 
 /// Structural equality over JSON-shaped values: maps compare by key set and
 /// deep value equality regardless of member order, lists by ordered deep

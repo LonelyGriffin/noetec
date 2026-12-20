@@ -19,90 +19,10 @@ import 'package:path/path.dart' as p;
 import 'registry_models.dart';
 import 'registry_reconciler.dart';
 import 'registry_record.dart';
+import 'registry_service_port.dart';
 import 'registry_signing.dart';
 
-/// Stable error contract for the UI; detail messages remain internal.
-enum RegistryErrorReason {
-  /// No vault is open (the service is not active).
-  notActive,
-
-  /// The device has no local identity; every mutation is signed, so there is
-  /// no mutation without an identity.
-  noLocalIdentity,
-
-  /// The canonical registry file exists but is malformed or fails
-  /// verification — it is never overwritten (§9, non-destructive).
-  canonicalInvalid,
-
-  /// The canonical registry file is absent; nothing to mutate.
-  registryMissing,
-
-  /// The operation is owner-only and the local user is not the owner.
-  notOwner,
-
-  /// The owner record is the vault trust root and cannot be revoked (§2, §5).
-  cannotRevokeOwner,
-
-  /// The owner key is not rotated by an ordinary user-registry update (§5).
-  cannotRotateOwner,
-
-  /// The rotation target is a revocation tombstone; rotation must not
-  /// resurrect a revoked identity (§7.1).
-  userRevoked,
-}
-
-/// A [StateError] for compatibility; the UI maps [reason] to a safe message.
-final class RegistryError extends StateError {
-  RegistryError(this.reason, [String? detail]) : super(detail ?? reason.name);
-
-  final RegistryErrorReason reason;
-}
-
-/// The outcome of reconciling one registry area (users, or one user's devices).
-///
-/// Every rejection and every dropped candidate is reported here (spec §7.1
-/// "MUST report the dropped side rather than silently discarding it", §9).
-final class RegistryReconcileReport {
-  const RegistryReconcileReport({
-    required this.mode,
-    required this.merged,
-    required this.newRevision,
-    this.rejectedFiles = const [],
-    this.droppedFiles = const [],
-    this.removedFiles = const [],
-    this.decisions = const [],
-    this.note,
-  });
-
-  /// How the reconcile resolved:
-  /// - `'noop'` — no valid candidate found;
-  /// - `'fast-path'` — exactly one valid candidate; adopted;
-  /// - `'three-way'` — per-record LWW merge from a common ancestor / cache;
-  /// - `'lww-fallback'` — no common ancestor; file-level LWW (larger revision).
-  final String mode;
-
-  /// Whether the canonical file was (re)written.
-  final bool merged;
-
-  /// The new canonical file's `revision` HLC key, when [merged].
-  final String? newRevision;
-
-  /// Candidate files rejected (parse/structural error or failed signature) —
-  /// treated as absent (§9).
-  final List<String> rejectedFiles;
-
-  /// Candidate files dropped by the file-level LWW fallback (reported, §7.1).
-  final List<String> droppedFiles;
-
-  /// Conflicted copies deleted after a successful commit.
-  final List<String> removedFiles;
-
-  /// The per-record decisions that explain each cross-side conflict.
-  final List<RecordMergeDecision> decisions;
-
-  /// A human-readable outcome note.
-  final String? note;
-}
+export 'registry_service_port.dart';
 
 /// Resolves keys from the local identity or last verified user registry.
 /// The candidate file can never establish its own keys.
@@ -220,51 +140,6 @@ final class RegistryKnownGoodCache {
   KnownGoodEntry? get(String name) => _entries[name];
 
   void clear() => _entries.clear();
-}
-
-/// Verifies, reconciles and mutates user and device registries. Invalid
-/// candidates are rejected; merged files are signed and replaced atomically.
-abstract interface class IRegistryService {
-  /// Reconciles the `users.json` candidates into a single canonical file.
-  Future<RegistryReconcileReport> reconcileUserRegistry();
-
-  /// Reconciles one user's `devices/<userId>.json` candidates.
-  Future<RegistryReconcileReport> reconcileDeviceRegistry(String userId);
-
-  /// The current (canonical) user registry, or `null` when absent/unreadable.
-  Future<UserRegistry?> loadUserRegistry();
-
-  /// The current (canonical) device registry for [userId], or `null`.
-  Future<DeviceRegistry?> loadDeviceRegistry(String userId);
-
-  /// Bootstraps `users.json` with the owner record (when absent — the local
-  /// identity becomes the owner, §3.1), adds a new member, or re-adds a
-  /// member after revoke; the owner signs every record and the file (§5).
-  ///
-  /// The owner record is never re-issued here: it is the vault trust root
-  /// (§2, §5). [permissions] are the application-defined operation
-  /// permissions of the (re-)issued record (§5: the vocabulary is
-  /// application-defined; unknown permissions grant nothing); a re-issued
-  /// record replaces the previous permissions.
-  Future<UserRegistry> addUser({required String userId, required String name, required String publicKey, List<String> permissions = const []});
-
-  /// Tombstones [userId] in `users.json` and re-signs the file (§5). The
-  /// owner cannot be revoked this way (§2).
-  Future<UserRegistry> revokeUser(String userId);
-
-  /// Authorizes [newPublicKey] and preserves the previous key in history.
-  /// Only the owner can rotate another user, never the owner trust root or a
-  /// revoked user. Device registries are re-signed separately by their user.
-  Future<UserRegistry> rotateUserKey({required String userId, required String newPublicKey});
-
-  /// Adds a device allowlist record to the operator's `devices/<userId>.json`
-  /// and re-signs the file (§7). A device record carries no key material
-  /// (§2): it is a deviceId and metadata only.
-  Future<DeviceRegistry> addDevice({required String deviceId, required String name});
-
-  /// Revokes [deviceId] in the operator's `devices/<userId>.json` and
-  /// re-signs the file (§7). The tombstone record stays in the file (§7.1).
-  Future<DeviceRegistry> revokeDevice(String deviceId);
 }
 
 class RegistryServiceImpl implements IRegistryService {

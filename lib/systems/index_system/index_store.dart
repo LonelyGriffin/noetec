@@ -104,7 +104,7 @@ final class IndexStore {
 
   /// Deletes the index database (and its WAL/SHM companions) — the safe,
   /// supported reset. Only the disposable cache is touched; writer state,
-  /// the journal, and projections are never in this directory.
+  /// the journal are never in this directory.
   static void deleteIndexFiles(String indexFilePath) {
     for (final candidate in [indexFilePath, '$indexFilePath-wal', '$indexFilePath-shm', '$indexFilePath-journal']) {
       final file = File(candidate);

@@ -127,9 +127,8 @@ class _EditorContent extends StatelessWidget {
 }
 
 /// Storage-runtime surfaces for the open vault:
-/// - crash recovery in progress (a save reached the journal but not the JSON
-///   projections; it finishes automatically — never reported clean before
-///   completion);
+/// - crash recovery in progress (a save reached the journal but its derived
+///   state is not complete; it finishes automatically and is not clean yet);
 /// - lost/unusable writer state: the ONLY legal continuation is an explicit
 ///   new device identity and a new stream (§10), never a silent recreate.
 class StorageRecoveryBanner extends StatelessWidget {

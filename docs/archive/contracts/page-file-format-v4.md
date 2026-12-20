@@ -1,13 +1,18 @@
 # Noetec JSON page file format v4
 
+> **Archived:** live JSON page projections were removed for new vaults. Current
+> storage is defined by [ADR-0016](../../decisions/0016-journal-only-modular-monolith.md)
+> and the signed journal contracts. This document is historical and is not a current
+> implementation requirement.
+
 **Format version: 4. Status: accepted target contract; implemented for new vaults
 (legacy Markdown v3 vaults are not migrated).**
 
 This contract defines the readable JSON projection of a Noetec page, including
 identity, typed blocks, rich text, properties, canonical output, validation, and
 external-source preservation. Saved history and merge semantics are defined by
-[sync transactions v3](sync-transactions-v3.md). Editing behavior is defined by
-[the page specification](../specs/02-page-editing-and-saving.spec).
+[sync transactions v3](../../contracts/sync-transactions-v3.md). Editing behavior is defined by
+[the page specification](../../specs/02-page-editing-and-saving.spec).
 
 **MUST**, **MUST NOT**, **SHOULD**, and **MAY** have their RFC 2119 and RFC 8174
 meanings. Examples use shortened identifiers for readability and are not
@@ -141,7 +146,7 @@ permitted additional members. Common forms include:
 The inline codec is shared with sync payloads. Inline values preserve their type;
 plain text, formatted text, links, code, references, and blob-backed media MUST NOT
 be silently converted into plain text. A blob reference follows
-[content-addressed blobs v1](content-addressed-blobs-v1.md).
+[content-addressed blobs v1](../../contracts/content-addressed-blobs-v1.md).
 
 Property names are exact, case-sensitive strings. Absent, null, empty-string,
 empty-array, and empty-object values are distinct. A reader MUST NOT invent a

@@ -6,10 +6,9 @@
 import 'package:noetec/entity/page/schema/blob_reference.dart';
 import 'package:noetec/service/json_values.dart';
 
-/// One typed inline value of a block's rich-text `segments` array
-/// (docs/contracts/page-file-format-v4.md §5). The inline codec is shared
-/// with sync payloads; known and unknown inline types alike keep their type
-/// and never degrade to plain text.
+/// One typed inline value of a block's rich-text `segments` array. The inline
+/// codec is shared with sync payloads; known and unknown inline types alike keep
+/// their type and never degrade to plain text.
 ///
 /// [fields] holds every member except `type` and is preserved verbatim for
 /// inline types this version does not interpret.

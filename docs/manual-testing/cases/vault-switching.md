@@ -1,7 +1,7 @@
 # Vault Switching — Manual Test Cases
 
-> Target JSON page v4 / sync v3 scenarios; switching on top of the new storage
-> is implemented (stage 7).
+> Journal-only / sync v3 scenarios; vault switching runs on the journal-backed
+> `VaultWriter` engine and stable page IDs.
 
 These cases cover switching between two vaults in one profile: data and session
 isolation, switching while synchronization is pending, switching immediately
@@ -9,14 +9,15 @@ after onboarding/restore, recent-vault ordering, and session restoration.
 
 For the environment (Profile 1 / Profile 2, independent vault copies, `.sync`
 transport, suites A/B/C, and rules for disposable copies), see
-[../README.md](../README.md). After an exchange, wait for ingestion and JSON
-projection updates to finish rather than for a specific internal polling
-interval.
+[../README.md](../README.md). After an exchange, wait for ingestion and
+merge/index updates to finish (pages materialize from merge state) rather than
+for a specific internal polling interval.
 
-Only the contents of `.sync`, containing registries and vault-wide streams, are
-transferred between profiles. `.noetec` and `pages` are not copied; JSON
-projections are rebuilt locally. The steps call this a `.sync` exchange and
-specify its direction.
+Only the contents of `.sync`, containing registries and vault-wide signed
+journal streams, are exchanged between profiles. `.noetec` is local to each
+profile and device and is never copied between independent devices (see
+README §2 for preparing independent copies). Live `pages/` projection files do
+not exist. The steps call this a `.sync` exchange and specify its direction.
 
 The app has no UI for deleting pages: any file changes to test vaults
 (deleting/restoring files and folders) are performed with an external file
@@ -62,17 +63,18 @@ vaults is available (according to the README).
 | 7 | `VaultB` Settings: `Users` / `This device` | `Owner` and `Default Device` belong to vault B itself (a different `userId` from A — compare the ID substring if necessary) |
 | 8 | Settings → `Open Another Vault` → open `VaultA` from recent vaults | Session A is restored: the `welcome` and `untitled` (A) tabs are open, and `alpha-secret` is intact; B's tabs are absent |
 | 9 | In A, look for traces of B (`beta-secret`) | None are present; working in B did not change A |
-| 10 | Find the `untitled.<pageId>.noetec.json` JSON files in each vault | A's file does not contain `beta-secret`; B's file does not contain `alpha-secret`; pageIds and device streams differ |
+| 10 | Check both vault folders for `pages/` and `*.noetec.json` files, and inspect `.noetec/session.json` (`open_page_ids`) in each | Neither vault has a `pages/` directory or page JSON files; A's session `open_page_ids` contains A's page IDs (not B's) and B's contains B's page IDs, with different device stream directories in `.sync/streams/` |
 
 **Pass criterion:** Switching works normally in both directions; each vault
 shows only its own pages, identity, and session; there is no cross-contamination
-of contents or files.
+of contents, session page IDs, or local state.
 
 **Cleanup:** `VaultA`/`VaultB` are disposable — delete their folders with an
 external file manager after the case (or use them in VLT-004).
 
-**On failure, save:** `Pages`/tab screenshots for both vaults; file paths and
-contents of problematic pages; both vaults' `userId` values.
+**On failure, save:** `Pages`/tab screenshots for both vaults; `.noetec/session.json`
+from each vault; `.sync` stream directory listings; both vaults' `userId` values
+(without private keys or seeds).
 
 ---
 
@@ -87,7 +89,10 @@ vault A do not leak into vault B and are applied normally after returning to A.
 
 **Preconditions:** Profiles 1 and 2 with independent copies of vault A, with
 `.sync` exchange between them verified through cross edits (according to the
-README). Profile 1 has a second local vault B (VLT-001).
+README). Profile 2 is onboarded in this vault through an **invitation**
+(README §2.2 / IDN-002, which pins the owner key from the invitation) — do not
+use the currently blocked seed-restore setup §2.1 for this precondition. Profile
+1 has a second local vault B (VLT-001).
 
 **Test data:** Incoming edit text: `late-edit`.
 
@@ -105,12 +110,13 @@ README). Profile 1 has a second local vault B (VLT-001).
 isolated from A's late records; returning to A and the subsequent sync cycle
 apply the accumulated records; no record is lost or "leaked".
 
-**Cleanup:** Restore the page's original state from a vault backup with an
-external file manager or leave the edit; handle disposable copies according to
-the README.
+**Cleanup:** Leave the edit on the disposable copy, or with that copy's app
+closed replace the whole disposable vault folder from its pre-case backup
+(same profile only); handle disposable copies according to the README.
 
 **On failure, save:** Screenshots of B after step 4; step timings; sync logs
-from both profiles; the page files in A on both profiles.
+from both profiles; screenshots of the affected page in A on both profiles and
+read-only copies of the relevant `.sync` stream listings/segments.
 
 ---
 
@@ -119,13 +125,23 @@ from both profiles; the page files in A on both profiles.
 **Suites:** B,C
 **Priority:** P1
 
+**Current run status:** **Blocked pending dedicated fix** — record this case
+row as `Blocked` with reason `restoreFromSeed owner trust binding pending
+dedicated fix`. Its precondition requires completed ONB-005, whose positive
+`restoreFromSeed` path is currently blocked by the missing verified local owner
+trust binding (see README section "Known current manual blockers" and ONB-005).
+Per README §5, do not change the preconditions arbitrarily and do not mark the
+case `Passed` or `Not applicable` today. Steps below apply once ONB-005 is
+unblocked.
+
 **Goal:** Verify vault-switching stability at a "hot" moment — immediately after
 creating a vault (owner bootstrap) and immediately after restoring identity on
 a second device: the first vault's identity/device state is preserved.
 
 **Preconditions:** Profile 1: Welcome screen, ability to create a vault, and a
 second vault available (from VLT-001 or new). Profile 2: ONB-005 is complete
-(restore `Second Laptop`), and a second vault is available.
+(restore `Second Laptop` via the fixed, verified `restoreFromSeed` flow), and a
+second vault is available.
 
 **Test data:** New vault `HotVault`; seed `<SEED_OWNER_24>`.
 

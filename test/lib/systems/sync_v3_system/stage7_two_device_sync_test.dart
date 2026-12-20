@@ -18,10 +18,8 @@ import 'package:noetec/entity/page/block/text/text.dart';
 import 'package:noetec/entity/page/selection.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/user/user_identity.dart';
-import 'package:noetec/service/page_v4_file_name.dart';
 import 'package:noetec/systems/persistence_system/persistence_system.dart';
 import 'package:noetec/systems/sync_v3_system/save_transaction_builder.dart';
-import 'package:path/path.dart' as p;
 
 import 'stage7_harness.dart';
 import 'sync_v3_stage4_harness.dart' show buildRegistries, createVault, dev1, dev2, userA;
@@ -88,6 +86,7 @@ void main() {
       device: DeviceIdentity(uuid: dev1, name: 'Device 1', createdAt: DateTime(2026), lastHlc: null),
       ownerPublicKey: ownerKeys.publicKeyBase64Url,
       transportTarget: vaultB.syncRoot,
+      syncDebounce: const Duration(hours: 1),
     );
 
     // The shared folder delivers A's stream to vault B before device B binds
@@ -101,15 +100,20 @@ void main() {
       device: DeviceIdentity(uuid: dev2, name: 'Device 2', createdAt: DateTime(2026), lastHlc: null),
       ownerPublicKey: ownerKeys.publicKeyBase64Url,
       transportTarget: vaultA.syncRoot,
+      syncDebounce: const Duration(hours: 1),
     );
 
     // B reconstructed A's welcome page from the delivered journal: exactly
     // ONE welcome page exists and B did not create a second one.
-    expect(await welcomeProjectionText(deviceB!), contains('Welcome to Noetec'));
+    expect(await welcomePageText(deviceB!), contains('Welcome to Noetec'));
     final pageRootsB = deviceB!.sync.mergeState.blocks.values.where((b) => b.type.headKeys.length == 1 && b.type.versions[b.type.headKeys.first]?.value == 'page').length;
     expect(pageRootsB, 1);
 
     final blockId = await welcomeBlockId(deviceA!.sync);
+
+    // Binding starts a background sync round. Let it finish before creating
+    // concurrent edits; otherwise B may receive A's edit before saving its own.
+    await settleSync(deviceB!);
 
     // Concurrent edits on both devices BEFORE either syncs the other.
     await saveContentEdit(deviceA!, blockId, 'EDIT-FROM-A');
@@ -122,6 +126,10 @@ void main() {
     expect(roundA!.failures, isEmpty);
     expect(roundB!.failures, isEmpty);
 
+    await waitForCondition(
+      () => deviceA!.sync.fieldConflicts.value.length == 1 && deviceB!.sync.fieldConflicts.value.length == 1,
+      what: 'both devices to surface the content conflict',
+    );
     expect(deviceA!.sync.fieldConflicts.value, hasLength(1));
     expect(deviceB!.sync.fieldConflicts.value, hasLength(1));
     final conflictA = deviceA!.sync.fieldConflicts.value.single;
@@ -140,9 +148,9 @@ void main() {
     await deviceB!.sync.runSyncRound();
     expect(deviceB!.sync.fieldConflicts.value, isEmpty);
 
-    // Both projections converge to the resolved content.
-    expect(await welcomeProjectionText(deviceA!), contains('RESOLVED-BY-OWNER'));
-    expect(await welcomeProjectionText(deviceB!), contains('RESOLVED-BY-OWNER'));
+    // Both materialized pages converge to the resolved content.
+    expect(await welcomePageText(deviceA!), contains('RESOLVED-BY-OWNER'));
+    expect(await welcomePageText(deviceB!), contains('RESOLVED-BY-OWNER'));
 
     // A also picks up B's delivery of the resolution (A's rounds read B's
     // .sync copy — no fork, no suspension, idempotent re-delivery).
@@ -180,7 +188,7 @@ void main() {
     final blockId = await welcomeBlockId(a.sync);
 
     // A edits and FULLY SAVES, keeping the page OPEN and clean.
-    final pageA = await a.pageSystem.loadPage(p.posix.join('pages', p.basename((await _welcomePathOf(a)).$2)));
+    final pageA = await a.pageSystem.loadPage((await _welcomePathOf(a)).$1);
     await _typeAtEnd(a, pageA.id, blockId, ' from-A');
     await a.persistence.saveAll();
     expect(a.persistence.saveStateOf(pageA.id).value.state, PageSaveState.clean);
@@ -227,16 +235,9 @@ Future<void> _typeAtEnd(Stage7Device dev, String pageId, String blockId, String 
   dev.pageSystem.editing.insertText(block.computeAllSegmentsText().length, text);
 }
 
-/// (pageId, absolutePath) of the welcome projection.
 Future<(String, String)> _welcomePathOf(Stage7Device dev) async {
-  final pagesDir = Directory(p.join(dev.vaultRootPath, 'pages'));
-  await for (final entity in pagesDir.list()) {
-    if (entity is File) {
-      final parsed = PageV4FileName.parse(p.basename(entity.path));
-      if (parsed != null && parsed.title == 'welcome') {
-        return (parsed.pageId, entity.path);
-      }
-    }
+  for (final page in dev.sync.listPages()) {
+    if (page.rootProps['title'] == 'welcome') return (page.pageId, '');
   }
-  throw StateError('no welcome projection');
+  throw StateError('no welcome page');
 }

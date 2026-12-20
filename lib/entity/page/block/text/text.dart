@@ -24,7 +24,7 @@ class TextBlockEntity extends BlockEntity {
 
   /// The stable WIRE block type stored and merged by sync v3 ('paragraph',
   /// 'task', an unknown remote type, ...). The editor never invents it: it
-  /// round-trips what the projection/journal carried, so an unrelated text
+  /// round-trips what the materialized page carried, so an unrelated text
   /// edit cannot retype a block. Editor-created blocks default to
   /// 'paragraph'.
   final String wireType;

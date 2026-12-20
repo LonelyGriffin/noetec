@@ -115,8 +115,8 @@ final class BlockSaveState {
   BlockSaveState({required this.blockId, required this.type, this.content, this.props = const {}, this.deletedProps = const {}, this.parentId, required this.orderKey});
 
   /// Builds the save state from a shared-schema block plus its structural
-  /// placement. The content is the shared inline shape so the sync payload
-  /// and the page v4 projection carry the same values.
+  /// placement. The content uses the shared inline shape in both memory and
+  /// the sync payload.
   factory BlockSaveState.fromBlock(PageBlock block, {required String? parentId, required String orderKey, Set<String> deletedProps = const {}}) {
     return BlockSaveState(
       blockId: block.id,

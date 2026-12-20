@@ -4,19 +4,16 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // State rebuild from the shared journal (docs/contracts/sync-transactions-v3.md
-// §10, §11.1, STORAGE_REDESIGN_PLAN.md §11–§12): the derived local state —
-// merge-state, cached verification positions, and the JSON page
-// projections — is fully rebuildable from verified segments. This module
-// is the rebuild API: it never touches `.noetec/state.sqlite`
-// (irreplaceable writer state: own seq/head, durable outbox, WAL of
-// unsaved branches), and it performs no deletions anywhere.
+// §10, §11.1, STORAGE_REDESIGN_PLAN.md §11–§12): merge-state and cached
+// verification positions are fully rebuildable from verified segments. This
+// module never touches `.noetec/state.sqlite` (irreplaceable writer state:
+// own seq/head, durable outbox, WAL of unsaved branches), and performs no
+// deletions anywhere.
 
 import 'package:noetec/entity/page/schema/inline_value.dart';
 import 'package:noetec/entity/page/schema/page_block.dart';
-import 'package:noetec/entity/page/schema/page_document.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
-import 'package:noetec/systems/page_system/page_v4_codec.dart';
 import 'package:noetec/systems/stream_v3_system/segment_codec.dart';
 import 'package:noetec/systems/stream_v3_system/stream_positions.dart';
 import 'package:noetec/systems/stream_v3_system/verified_stream_reader.dart';
@@ -56,8 +53,8 @@ final class RebuildResult {
   /// delivered bytes materialized: a middle segment (or the whole tail below
   /// the cached frontier) is missing from this delivery, so the rebuilt state
   /// is INCOMPLETE for that stream below the cached sequence. The caller must
-  /// NOT present the partial state as complete: preserve previous
-  /// projections, surface an explicit recovery-pending state, and catch up
+  /// NOT present the partial state as complete: preserve the last complete
+  /// page state, surface an explicit recovery-pending state, and catch up
   /// when the missing bytes arrive (delivery gaps are fetchable history, not
   /// forks). Streams without a cached position (fresh bootstrap) never
   /// appear here — the accepted reset risk applies.
@@ -225,7 +222,7 @@ class SyncStateRebuilder {
     // from 1. A gap below the cached frontier (a missing middle segment or
     // a partial delivery) would otherwise silently materialize INCOMPLETE
     // history while the cached position makes the tail look covered — the
-    // caller must preserve previous projections and surface recovery
+    // caller must preserve the last complete page state and surface recovery
     // pending instead of showing the partial state as complete.
     final coverageGaps = <StreamCoverageGap>[];
     for (final entry in streams) {
@@ -305,10 +302,10 @@ final class _ApplyPassResult {
   ApplyStatus? statusOf(String txCanonical) => finalStatus[txCanonical];
 }
 
-/// One page's worth of rebuilt projection data, in document preorder
+/// One page's worth of materialized data, in document preorder
 /// (STORAGE_REDESIGN_PLAN.md §6). The page ROOT block lives only in the
 /// envelope ([pageId] + [rootProps]); [blocks] holds the descendants in
-/// sibling order (the projection format does not store order keys).
+/// sibling order derived from merge-state.
 final class RebuiltPage {
   RebuiltPage({required this.pageId, required this.rootProps, required List<PageBlock> blocks}) : blocks = List.unmodifiable(blocks);
 
@@ -321,12 +318,10 @@ final class RebuiltPage {
   final List<PageBlock> blocks;
 }
 
-/// Rebuilds JSON page projections from merge-state via the real page v4
-/// codec. The projections are derived and replaceable: the merge-state
-/// (the verified journal) is the authority, so a rebuild NEVER writes
-/// page files and never rejects unresolved state — conflicted or isolated
-/// blocks are simply not part of the displayed projection until their
-/// explicit resolution transaction lands in merge-state.
+/// Materializes pages from merge-state. The merge-state (and the verified
+/// journal behind it) is authoritative. Conflicted or isolated blocks are not
+/// part of the displayed page until their explicit resolution transaction
+/// lands in merge-state.
 class ProjectionRebuilder {
   ProjectionRebuilder({SyncV3MergeEngine? engine}) : _engine = engine ?? SyncV3MergeEngine();
 
@@ -339,7 +334,7 @@ class ProjectionRebuilder {
     return roots;
   }
 
-  /// The rebuilt projection of one page: the root's properties for the
+  /// The materialized page: the root's properties plus every live descendant
   /// envelope plus every live descendant in document preorder. Returns
   /// `null` when [pageId] is not a known block.
   RebuiltPage? rebuildPage(MergeState state, String pageId) {
@@ -375,16 +370,6 @@ class ProjectionRebuilder {
     }
     final rootProps = _resolvedProps(state, pageId);
     return RebuiltPage(pageId: pageId, rootProps: rootProps, blocks: blocks);
-  }
-
-  /// The canonical page v4 bytes of one rebuilt projection: the root block
-  /// appears ONLY as the envelope `id`/`props`, never inside `blocks`;
-  /// descendants carry `parent` (absent parent = direct child of the root)
-  /// and typed inline `segments`. The result round-trips through
-  /// PageV4Codec.decode → encode byte-for-byte (§14 read/write identity).
-  List<int> projectionBytes(RebuiltPage page) {
-    final document = PageDocument(pageId: page.pageId, props: page.rootProps.isEmpty ? null : page.rootProps, blocks: page.blocks);
-    return PageV4Codec.encode(document);
   }
 
   String? _typeOf(MergeState state, String blockId) => _singleValue(state, blockId, 'type') as String?;

@@ -5,15 +5,15 @@ implementations must agree on. It does not contain user workflows, ADR rationale
 rollout plans, or guides to the current code.
 
 Document approval and implementation coverage are separate. The former
-prototype's Markdown v3 and sync v2 contracts are retained in
-[the archive](../archive/README.md). The following contracts are accepted;
-production for new vaults implements them end to end.
+prototype's Markdown v3, sync v2, and live JSON page v4 contracts are retained in
+[the archive](../archive/README.md). The following contracts are accepted.
+Production for new vaults implements their current file-based scope end to end;
+future server/P2P transports are not claimed as implemented coverage.
 
 ## Catalog
 
 | Contract | Scope | Document status |
 |---|---|---|
-| [Noetec JSON page file format v4](page-file-format-v4.md) | Canonical JSON projections, typed blocks, identity, properties, unknown data, and external-source recovery | Accepted, format version 4; implemented for new vaults |
 | [Sync transactions v3](sync-transactions-v3.md) | Vault-wide state-based transactions, structure, segmented streams, end seals, and recovery | Accepted, format version 3; implemented for new vaults |
 | [Sync security v3](sync-security-v3.md) | User keys, permissions, device registries, invitations, rotation, seal signatures, and drift warnings | Accepted, format version 3; implemented for new vaults |
 | [Content-addressed blobs v1](content-addressed-blobs-v1.md) | Immutable whole-file attachments, hash identity, publication, delivery, and retention | Accepted, format version 1; implemented for new vaults |
@@ -43,7 +43,10 @@ than adjusting prose solely to match implementation; follow their versioning
 rules for format changes. Moving a document does not change a wire format or
 approve a draft.
 
-The non-normative implementation sequence is in
-[the root storage redesign plan](../../STORAGE_REDESIGN_PLAN.md). Historical
+The earlier storage redesign is recorded in
+[STORAGE_REDESIGN_PLAN.md](../../STORAGE_REDESIGN_PLAN.md); its live-projection
+sections are historical. The current journal-only implementation sequence and
+verification record are in
+[JOURNAL_ONLY_ENGINE_PLAN.md](../../JOURNAL_ONLY_ENGINE_PLAN.md). Historical
 contracts and superseded decisions are listed in
 [the archive](../archive/README.md).

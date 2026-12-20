@@ -6,31 +6,24 @@
 import 'package:flutter/foundation.dart';
 import 'package:noetec/entity/page/block/block.dart';
 import 'package:noetec/entity/page/selection.dart';
-import 'package:path/path.dart' as p;
 
 class PageEntity {
   final String id;
-  final String relativePath;
   final Map<String, BlockEntity> blocks = {};
   final List<BlockEntity> rootBlocks = [];
   final ValueNotifier<SelectionEntity> selection = ValueNotifier(const NoSelectionEntity());
 
-  /// The resolved properties of the page root block (`type=page`): the
-  /// envelope props of the page v4 projection. `title` lives here and never
-  /// in the file name (the file name is derived, not authoritative).
+  /// The resolved properties of the page root block (`type=page`). `title`
+  /// lives here; the page's identity is its stable block ID.
   final Map<String, Object?> rootProps;
 
-  /// Display title: the root block's `title` property, falling back to the
-  /// title part of the projection file name (`<title>.<pageId>.noetec.json`).
+  /// Display title from the root block's `title` property.
   String get title {
     final title = rootProps['title'];
-    if (title is String && title.isNotEmpty) return title;
-    final stem = p.basename(relativePath);
-    final dot = stem.indexOf('.');
-    return dot > 0 ? stem.substring(0, dot) : p.basenameWithoutExtension(stem);
+    return title is String && title.isNotEmpty ? title : 'untitled';
   }
 
-  PageEntity({required this.id, required this.relativePath, Map<String, Object?>? rootProps}) : rootProps = rootProps ?? {};
+  PageEntity({required this.id, Map<String, Object?>? rootProps}) : rootProps = rootProps ?? {};
 
   BlockEntity? getBlockById(String blockId) => blocks[blockId];
 

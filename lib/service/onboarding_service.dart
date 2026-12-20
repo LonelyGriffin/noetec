@@ -416,7 +416,12 @@ class OnboardingServiceImpl implements IOnboardingService {
 
       // Owner record in users.json (owner-signed: the owner signs the whole
       // registry and every user record, §5).
-      final userRegistry = await _registry.addUser(userId: created.identity.userId, name: created.identity.name, publicKey: created.identity.publicKey);
+      final userRegistry = await _registry.addUser(
+        userId: created.identity.userId,
+        name: created.identity.name,
+        publicKey: created.identity.publicKey,
+        permissions: const ['write'],
+      );
 
       // First device record in devices/<ownerId>.json (§3.1, §7): a deviceId
       // and metadata only — devices carry no key material (§2).

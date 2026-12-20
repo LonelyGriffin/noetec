@@ -5,9 +5,10 @@
 
 import 'package:noetec/entity/hlc.dart';
 import 'package:noetec/service/device_service.dart';
+import 'package:noetec/systems/storage_engine/storage_ports.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
 
-class HlcService {
+class HlcService implements StorageClock {
   HlcService(this._vaultSystem, this._deviceService) {
     _vaultSystem.currentVault.addListener(_onVaultChanged);
   }
@@ -43,6 +44,7 @@ class HlcService {
     }
   }
 
+  @override
   Hlc now() {
     assert(_deviceId != null, 'HlcService not activated (no vault open)');
     final deviceId = _deviceId!;

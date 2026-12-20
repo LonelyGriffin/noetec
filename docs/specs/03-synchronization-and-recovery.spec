@@ -63,10 +63,11 @@ registers a new device ID and starts a new stream.
 
 A device MUST rebuild saved state exclusively by replaying verified local
 segments (the durable full history) through the deterministic materialization
-path. Fresh and long-offline devices alike MUST NOT skip covered history: there
-is no checkpoint or snapshot adoption, no fast-forward from a signed state
-payload, and no merge base other than ordinary transaction history. Unsaved
-editing branches remain attached to their original versions throughout.
+path. Fresh and long-offline devices alike MUST NOT skip covered history:
+checkpoints are not implemented and there is no snapshot adoption, no
+fast-forward from a signed state payload, and no merge base other than ordinary
+transaction history. Unsaved editing branches remain attached to their original
+versions throughout.
 
 A consistent compact merge-state cache in the derived index MAY shorten the
 rebuild to an incremental catch-up: only the cached stream heads and the bytes
@@ -87,16 +88,25 @@ after its full hash and size verify.
 Deleting a current reference does not authorize deletion of historical objects
 in v1.
 
-## Journal and projection recovery
+## Journal and derived-state recovery
 
-The signed journal transaction is durable before readable JSON projections are
-updated. A crash between those steps leaves recovery pending. Recovery reapplies
-the transaction idempotently and finishes all affected projections.
+The signed journal is the sole source of saved data. Local saves follow this
+durable chain:
 
-A fully successful save means that the journal is durable, required projections
-are updated, and local recovery information is cleared. A crash after journal
-publication but before projection completion MUST NOT be described as lost user
-data or as an already completed projection update.
+```text
+outbox + own head → required blobs → journal → merge + index → complete
+```
+
+A crash after journal publication but before merge-state and the derived index
+are updated and local outbox/recovery records are cleared leaves recovery
+pending. Recovery resumes from the durable outbox and journal, reapplies
+the transaction idempotently to merge-state and the derived index, and clears
+local recovery records.
+
+A fully successful save means that the journal is durable, merge-state and the
+derived index are updated, and local outbox/recovery information is cleared. A
+crash after journal publication but before derived-state completion MUST NOT be
+described as lost user data or as an already completed save.
 
 ## Local storage recovery
 
@@ -110,8 +120,11 @@ be lost as described above.
 identity and a new stream. Private keys are not stored in either SQLite database.
 
 Only `.sync` is exchanged by external file synchronization. The `.noetec`
-directory is local, and `pages/` is regenerated locally from signed history.
-Synchronizing the whole vault directory is outside the supported file-sync rule.
+directory is local: `.noetec/state.sqlite` holds irreplaceable writer state and
+unsaved branches, while `.noetec/cache/index.sqlite` is a rebuildable cache.
+Live `pages/` JSON files are neither written nor regenerated; pages are
+materialized from merge state. Synchronizing the whole vault directory is
+outside the supported file-sync rule.
 
 ## Acceptance scenarios
 
@@ -148,7 +161,7 @@ Synchronizing the whole vault directory is outside the supported file-sync rule.
 | **Given** | a vault whose shared journal contains several streams and a device with no local saved state that receives the delivered `.sync` mirror |
 | **When** | the device binds |
 | **Then** | saved state is materialized by replaying the verified local segments in full — no history is skipped and no signed state payload is adopted |
-| **And** | the rebuilt state and projections equal the publisher's and no second welcome page or other fabricated transaction appears |
+| **And** | the rebuilt merge state and materialized pages equal the publisher's and no second welcome page or other fabricated transaction appears |
 
 ### Reference before blob
 
@@ -160,14 +173,14 @@ Synchronizing the whole vault directory is outside the supported file-sync rule.
 | **When** | the correct object later arrives and verifies |
 | **Then** | the attachment becomes available without rewriting history |
 
-### Journal published before projection
+### Journal published before derived-state completion
 
 | Step | Detail |
 |---|---|
-| **Given** | a transaction and seal are durable but one affected JSON projection is still old |
+| **Given** | a transaction and seal are durable in `.sync`, but merge-state or the derived index has not yet incorporated the transaction and its outbox record remains |
 | **When** | the application restarts after a crash |
-| **Then** | recovery finishes the projection from the signed transaction |
-| **And** | the save is not reported as fully complete until recovery finishes |
+| **Then** | recovery finishes merge-state and derived-index updates from the journal and durable outbox, then clears the local recovery/outbox record |
+| **And** | the save is not reported as fully complete until recovery finishes and local recovery information is cleared |
 
 ### Rebuilt index
 

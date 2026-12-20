@@ -1,4 +1,4 @@
-# 0011: Block-Centric Vault and JSON Page Projections
+# 0011: Block-Centric Vault and Stable Identities
 
 ## Context
 
@@ -7,9 +7,9 @@ page paths, and block identity must not constrain one another. The previous
 Markdown format also made the external text grammar responsible for in-band block
 metadata and synchronization input.
 
-The product still requires local, readable plain-text files and independent access
-to user data, but ordinary external editing is secondary to a typed, deterministic
-block model.
+The product requires local ownership of an open, documented journal and independent
+access to user data. Ordinary external editing is secondary to a typed,
+deterministic block model.
 
 ## Decision
 
@@ -22,37 +22,32 @@ occurrence, while structural operations are performed in the block's home page.
 Query results are not materialized into the tree. Spatial placement belongs to a
 `(viewId, blockId)` context rather than to universal coordinates on a block.
 
-Store each page projection as one strict canonical `*.noetec.json` document in a
-flat `pages/` directory. Its filename combines a filesystem-safe display title
-with the full page ID, so equal titles cannot collide. References use IDs and
-display current titles rather than relying on paths. The writer emits UTF-8/LF,
-deterministic formatting, stable field order, and one block per line. Document
-preorder and `parent` define structure; array order is the only sibling order.
-Page and sync payloads share the same block schema. Unknown fields and typed
-payloads are preserved.
+Materialize pages from the verified journal through the storage engine. Page titles
+are display metadata, not identity or filesystem names. References use IDs and
+display current titles. The journal and materialized domain objects share the same
+block schema; unknown fields and typed payloads are preserved.
 
-The shared saved history is authoritative for automatic merge. JSON projections
-are canonical readable state and may be explicitly imported or used for recovery;
-they are not a second routine merge input. Markdown and Djot are import/export
-formats, not parallel authoritative snapshots.
+The signed saved history is the sole authority for saved state and automatic merge.
+No live page files or parallel snapshots are maintained. Markdown and Djot remain
+possible future import/export formats, not authoritative storage.
 
-The [page file v4 contract](../contracts/page-file-format-v4.md) defines the
-representation. The [sync transaction contract](../contracts/sync-transactions-v3.md)
-defines saved history.
+The [sync transaction contract](../contracts/sync-transactions-v3.md) defines saved
+history. [ADR-0016](0016-journal-only-modular-monolith.md) defines the journal-only
+engine boundary and the removal of live page projections.
 
 ## Status
 
-Accepted and implemented for new vaults (JSON v4 end to end; the Markdown v3
-prototype storage is archived with no migration path).
+Accepted and implemented for new vaults. The signed journal is the only saved-state
+authority; the former JSON page-file layer is archived. Old vaults are not migrated.
 
 ## Consequences
 
 - Cross-page moves preserve block identity and can be recorded atomically.
 - Page rename no longer changes stream identity or signing input.
-- JSON provides standard parsing, typed properties, local block-level diffs, and a
-  deterministic projection without Markdown metadata placement rules.
-- External editing becomes explicit import/recovery rather than a first-class
-  round-trip guarantee.
+- The typed block schema supports standard parsing, typed properties, deterministic
+  transactions, and local block-level changes without Markdown metadata rules.
+- External editing requires a separate explicit import path; no such import or
+  export is currently implemented.
 - Unknown versions of the application can preserve data they do not understand.
 - Schema validation must reject duplicate identities, invalid parents, cycles,
   duplicate JSON keys, unsafe numbers, and invalid encodings.
@@ -72,5 +67,5 @@ prototype storage is archived with no migration path).
   model without a required product benefit.
 - **Multiple structural parents** — complicates move, deletion, ordering, and
   conflict semantics; references provide the required occurrences instead.
-- **SQLite as the primary page file** — does not satisfy the readable plain-text
-  projection requirement.
+- **SQLite as the primary document store** — couples the saved-state authority and
+  synchronization to a local database rather than the open signed journal.

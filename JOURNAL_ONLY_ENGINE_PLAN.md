@@ -23,10 +23,32 @@
 - Независимый read-only replay исходного M0Vault: подпись сегмента принята,
   13 транзакций применены, 2 страницы восстановлены, title `m0-renamed` и текст
   `hello manual crash recovery text` присутствуют; SQLite и vault не изменялись.
-- Ожидаются ручная проверка recovery на копии M0Vault и повторный M0 на новом
-  vault. Двухустройственная часть отложена из-за отсутствия второй среды.
-- Ожидается checkpoint commit от пользователя или отдельное разрешение агенту на
-  его создание. Шаги 1–10 архитектурного перехода не начаты.
+- Повторный M0 и recovery на копии M0Vault подтверждены пользователем.
+  Двухустройственная часть отложена из-за отсутствия второй среды.
+- Baseline зафиксирован пользовательским commit `76716bf` (`sync 3 generated`).
+- Шаги 1–2 завершены: ADR-0016 принят как target; добавлены изолированные
+  `saved_restart_test.dart` и `unsaved_restart_test.dart`. Полный прогон:
+  537/537 unit, 4/4 Windows integration, lint успешно.
+- Шаг 3 завершён: `VaultReader` композирует существующие registry/discovery/
+  segment/rebuild components; не открывает SQLite и не изменяет vault. Три теста
+  подтверждают read-only no-side-effects, canonical convergence и tamper rejection.
+- Шаги 4–5 завершены: оркестрация перенесена в pure-Dart `VaultWriter`;
+  `SyncV3System` стал Flutter-адаптером. `VaultWriter.open/listPages/readPage/close`
+  работают без VaultSystem; `dart run` импорта writer подтверждает отсутствие
+  transitive Flutter imports. M1 подтверждён пользователем.
+- Шаги 6–7 завершены: живые JSON-проекции, `PageV4Codec`, path-based страницы и
+  projection recovery удалены. Каталог и сессии используют page ID; чтение идёт
+  через материализацию merge-state. Сохранены merge/WAL/outbox/CAS/convergence и
+  warm/cold recovery.
+- Шаг 8 завершён: 506/506 unit, 5/5 Windows integration, lint, контрольный
+  профиль хранения и `git diff --check` успешны. Добавлены сквозные проверки
+  cache recovery и lost writer state recovery. Пользователь засчитал M2 по
+  автоматическим тестам; настоящий force kill проверен вручную успешно.
+- Шаги 9–10 завершены: аудит переносимости зафиксирован без заявления проверенной
+  поддержки Android/macOS/iOS; документация приведена к journal-only коду.
+  Найденные lifecycle-гонки устранены и прошли повторное независимое ревью.
+  Финальный прогон: 507/507 unit, 5/5 Windows integration, lint и
+  `git diff --check` успешны.
 
 ## Цель
 
@@ -67,8 +89,9 @@ layers. Требуется только сохранить чистый прот
 - **M0 — baseline:** пользователь проверяет текущее приложение до рефакторинга.
 - **M1 — writer extraction:** пользователь подтверждает, что после выделения
   read/write движка внешнее поведение не изменилось.
-- **M2 — journal-only:** пользователь проверяет новую модель на Windows после
-  удаления проекций.
+- **M2 — journal-only:** пользователь подтверждает новую модель на Windows после
+  удаления проекций. Выполнение M2 засчитано по автоматическим сценариям;
+  настоящий force kill пользователь проверил вручную.
 
 После каждой остановки работа не продолжается без явного подтверждения
 пользователя.
@@ -215,7 +238,8 @@ path, не дублировать доменные модели и не доба
 - `PageSystem` получает snapshots страниц от движка.
 - Адаптер преобразует события движка в существующие notifiers.
 - `IndexSystem` остаётся запросами и кэшем, но не владеет sync-оркестрацией.
-- Watcher принадлежит одному компоненту — движку.
+- Watcher остаётся единственным экземпляром в `IndexSystem`; движок владеет
+  подпиской на его события и всей sync-реакцией через `StorageIndex`.
 - Revision страницы определяется версиями состояния, а не байтами файла.
 - Remote updates обновляют clean page, не перезаписывают dirty page и не
   перемещают базу несохранённой ветки.
@@ -287,9 +311,10 @@ cross-page move и index rebuild.
 запуск без изменений, convergence между устройствами и контрольный профиль
 сохранения/восстановления.
 
-На M2 пользователь проверяет создание vault/страниц, редактирование, сохранение,
-полный перезапуск, черновик и force close, rename, delete, sync двух устройств,
-конфликт/разрешение, cache recovery и lost writer state recovery.
+M2 покрывает создание vault/страниц, редактирование, сохранение, полный перезапуск,
+черновик, rename, delete, sync двух устройств, конфликт/разрешение, cache recovery
+и lost writer state recovery автоматическими тестами. Настоящий force close
+проверяется пользователем вручную.
 
 ## Шаг 9. Архитектурный аудит переносимости
 
@@ -305,6 +330,31 @@ cross-page move и index rebuild.
 
 Зафиксировать найденные ограничения для будущих платформенных задач. Не заявлять
 подтверждённую поддержку Android/macOS/iOS в этой цели.
+
+### Результаты аудита
+
+- `VaultWriter`/`VaultReader` и их транзитивные зависимости не импортируют Flutter,
+  UI DI или platform plugins. Канонические sync/signing paths не содержат native
+  filesystem paths; разделители и имена объектов ограничены протоколом.
+- `VaultReader` не открывает SQLite, не создаёт каталоги, не изменяет vault и не
+  запускает watchers/timers. Это подтверждено кодом и no-side-effects тестом.
+- Production index SQLite выполняется в worker isolate. Writer-state SQLite сейчас
+  синхронно вызывается на caller/UI isolate; вынос за async worker boundary —
+  отдельная задача производительности и мобильной адаптации, не изменение wire
+  protocol. Публичный доступ `PersistenceSystem` к `WriterStateStore` также оставлен
+  как существующая граница, без расширения текущего рефакторинга.
+- Для текущего IO требуется настоящий native filesystem path и атомарный rename.
+  Android SAF/scoped storage, macOS sandbox entitlements/bookmarks и iOS
+  security-scoped/File Provider access не реализованы. Native SQLite packaging,
+  AOT isolates, Keychain/Keystore и lifecycle на устройствах не проверялись.
+- Найденные аудитом close/rebind и failed-bind дефекты исправлены: teardown ждёт
+  in-flight mutation до закрытия store, queued operations инвалидируются, failed
+  bind освобождает store без потери контекста явного recovery. Добавлены две
+  регрессионные проверки; повторное независимое ревью не нашло существенных
+  остаточных проблем, финальный полный прогон зелёный.
+- Отдельный риск вне этого перехода: `restoreFromSeed` требует отдельной проверки
+  установки owner trust anchor перед двухпрофильными ручными сценариями. Он не был
+  изменён и не считается проверенным этой целью.
 
 ## Шаг 10. Привести документацию к реализации
 
@@ -340,6 +390,7 @@ cross-page move и index rebuild.
 - Старый параллельный orchestration path отсутствует.
 - Документация соответствует коду.
 - Lint, unit и стандартные integration-тесты Windows проходят.
-- Ручные M0, M1 и M2 подтверждены пользователем.
+- M0 и M1 подтверждены пользователем вручную; M2 принят пользователем по
+  автоматическим тестам, а настоящий force kill проверен вручную.
 - Архитектурный аудит переносимости выполнен, но Android/macOS/iOS не входят в
   проверку этой цели.
