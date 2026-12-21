@@ -1,49 +1,18 @@
-// ignore: depend_on_referenced_packages
+// Noetec.
+// Copyright (c) 2026 The Noetec Authors.
+// See the AUTHORS file for the full list of contributors.
+// AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/entity/page/block/text/text.dart';
 import 'package:noetec/entity/page/block/text/text_segment.dart';
 import 'package:noetec/entity/page/page.dart';
 import 'package:noetec/entity/page/page_edit_action.dart';
 import 'package:noetec/entity/page/selection.dart';
-import 'package:noetec/service/file_system_service.dart';
-import 'package:noetec/service/id_service.dart';
 import 'package:noetec/systems/page_system/page_system.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
 
 import '../../../helpers/test_fakes.dart';
-
-class _FakeIdService implements IIdService {
-  int _counter = 0;
-  @override
-  String generateId() => 'gen-${_counter++}';
-}
-
-class _FakeFileSystemService implements IFileSystemService {
-  @override
-  Future<bool> directoryExists(String path) async => false;
-  @override
-  Future<void> createDirectory(String path) async {}
-  @override
-  Future<String> readFile(String path) async => '';
-  @override
-  Future<void> writeFile(String path, String content) async {}
-  @override
-  Future<bool> fileExists(String path) async => false;
-  @override
-  Future<String?> pickDirectory() async => null;
-  @override
-  Future<List<FileEntry>> listDirectory(String path) async => [];
-  @override
-  Future<void> deleteFile(String path) async {}
-  @override
-  Future<void> deleteDirectory(String path) async {}
-  @override
-  Future<void> renameFileOrDirectory(String oldPath, String newPath) async {}
-  @override
-  Stream<FileEntry> watchDirectory(String path, {Duration pollInterval = const Duration(seconds: 5)}) => const Stream.empty();
-  @override
-  Future<void> appendToFile(String path, String content) async {}
-}
 
 void main() {
   late PageSystem pageSystem;
@@ -51,7 +20,7 @@ void main() {
 
   setUp(() {
     vaultSystem = createTestVaultSystem();
-    pageSystem = PageSystem(_FakeIdService(), _FakeFileSystemService(), vaultSystem);
+    pageSystem = PageSystem(FakeIdService(), FakeFileSystemService(), vaultSystem);
     final page = PageEntity(id: 'page-1');
     pageSystem.openPages['page-1'] = page;
     pageSystem.activePageId.value = 'page-1';
@@ -165,6 +134,167 @@ void main() {
         final cursor = (selection as SingleCursorSelectionEntity).cursorPos as CursorPositionInTextBlock;
         expect(cursor.blockId, newBlockId);
         expect(cursor.offset, 0);
+      });
+    });
+
+    group('split and merge spec rules —', () {
+      test('split retains ID, props, and wireType on the first block; new block gets new ID, empty props, and preserved wireType', () {
+        final page = pageSystem.getActivePage()!;
+        final task = TextBlockEntity(
+          id: 'task-1',
+          wireType: 'task',
+          props: const {'status': 'open'},
+          segments: const [TextSegment(text: 'abcd')],
+        );
+        page.addBlock(task, null);
+        setCursor('task-1', 0, 2);
+
+        pageSystem.editing.splitBlock(2);
+
+        expect(page.rootBlocks, hasLength(2));
+        final first = page.rootBlocks[0] as TextBlockEntity;
+        expect(first.id, 'task-1');
+        expect(first.wireType, 'task');
+        expect(first.props, {'status': 'open'});
+        expect(first.computeAllSegmentsText(), 'ab');
+
+        final second = page.rootBlocks[1] as TextBlockEntity;
+        expect(second.id, isNot('task-1'));
+        expect(second.wireType, 'task');
+        expect(second.props ?? const {}, isEmpty);
+        expect(second.computeAllSegmentsText(), 'cd');
+      });
+
+      test('merge does not join blocks from different parents or recurse into children', () {
+        final page = pageSystem.getActivePage()!;
+        final r1 = TextBlockEntity(
+          id: 'r1',
+          segments: const [TextSegment(text: 'r1')],
+        );
+        final c1 = TextBlockEntity(
+          id: 'c1',
+          parentId: 'r1',
+          segments: const [TextSegment(text: 'c1')],
+        );
+        final r2 = TextBlockEntity(
+          id: 'r2',
+          segments: const [TextSegment(text: 'r2')],
+        );
+        final c2 = TextBlockEntity(
+          id: 'c2',
+          parentId: 'r2',
+          segments: const [TextSegment(text: 'c2')],
+        );
+        r1.children.add(c1);
+        r2.children.add(c2);
+        page.addBlock(r1, null);
+        page.blocks['c1'] = c1;
+        page.addBlock(r2, 'r1');
+        page.blocks['c2'] = c2;
+
+        // Backspace at start of r2 would previously merge r2 into c1 (flat DFS neighbor).
+        setCursor('r2', 0, 0);
+        pageSystem.editing.deleteTextBack(0);
+        expect(page.getBlockById('r2'), isNotNull);
+        expect(page.getBlockById('c1'), isNotNull);
+        expect(page.getBlockById('r2')!.children.map((b) => b.id), ['c2']);
+
+        // Forward delete at end of r1 would previously merge r1 with c1.
+        setCursor('r1', 0, 2);
+        pageSystem.editing.deleteTextForward(2);
+        expect(page.getBlockById('r1')!.children.map((b) => b.id), ['c1']);
+        expect(page.getBlockById('c1')!.children, isEmpty);
+
+        // Backspace at start of c1 would previously merge c1 into r1.
+        setCursor('c1', 0, 0);
+        pageSystem.editing.deleteTextBack(0);
+        expect(page.getBlockById('r1')!.children.map((b) => b.id), ['c1']);
+      });
+
+      test('merge rejects blocks with different wireType', () {
+        final page = pageSystem.getActivePage()!;
+        page.addBlock(
+          TextBlockEntity(
+            id: 'b1',
+            segments: const [TextSegment(text: 'ab')],
+          ),
+          null,
+        );
+        page.addBlock(
+          TextBlockEntity(
+            id: 'b2',
+            wireType: 'task',
+            segments: const [TextSegment(text: 'cd')],
+          ),
+          'b1',
+        );
+
+        setCursor('b2', 0, 0);
+        pageSystem.editing.deleteTextBack(0);
+        expect(page.rootBlocks, hasLength(2));
+        expect((page.getBlockById('b2') as TextBlockEntity).computeAllSegmentsText(), 'cd');
+
+        setCursor('b1', 0, 2);
+        pageSystem.editing.deleteTextForward(2);
+        expect(page.rootBlocks, hasLength(2));
+      });
+
+      test('ancestor/descendant multi-block selection is safely rejected without detaching the cursor', () {
+        final page = pageSystem.getActivePage()!;
+        final parent = TextBlockEntity(
+          id: 'parent',
+          segments: const [TextSegment(text: 'parent')],
+        );
+        final child = TextBlockEntity(
+          id: 'child',
+          parentId: 'parent',
+          segments: const [TextSegment(text: 'child')],
+        );
+        parent.children.add(child);
+        page.addBlock(parent, null);
+        page.blocks['child'] = child;
+
+        page.selection.value = const RangeSelectionEntity(
+          anchor: CursorPositionInTextBlock(blockId: 'parent', segmentIndex: 0, offset: 1),
+          extent: CursorPositionInTextBlock(blockId: 'child', segmentIndex: 0, offset: 2),
+        );
+        pageSystem.editing.deleteSelection();
+
+        expect(page.getBlockById('parent'), same(parent));
+        expect(page.getBlockById('child'), same(child));
+        expect(parent.computeAllSegmentsText(), 'parent');
+        expect(child.computeAllSegmentsText(), 'child');
+        final selection = page.selection.value as RangeSelectionEntity;
+        final extent = selection.extent as CursorPositionInTextBlock;
+        expect(page.getBlockById(extent.blockId), isNotNull);
+      });
+
+      test('merge refuses to retire a block with unresolved properties', () {
+        final page = pageSystem.getActivePage()!;
+        page.addBlock(
+          TextBlockEntity(
+            id: 'b1',
+            segments: const [TextSegment(text: 'ab')],
+          ),
+          null,
+        );
+        page.addBlock(
+          TextBlockEntity(
+            id: 'b2',
+            props: const {'status': 'todo'},
+            segments: const [TextSegment(text: 'cd')],
+          ),
+          'b1',
+        );
+
+        setCursor('b2', 0, 0);
+        pageSystem.editing.deleteTextBack(0);
+        expect(page.rootBlocks, hasLength(2));
+
+        setCursor('b1', 0, 2);
+        pageSystem.editing.deleteTextForward(2);
+        expect(page.rootBlocks, hasLength(2));
+        expect((page.getBlockById('b2') as TextBlockEntity).props, {'status': 'todo'});
       });
     });
 
@@ -344,7 +474,7 @@ void main() {
     group('live operation WAL capture —', () {
       test('deleteTextBack at block start records the merge in the dispatcher', () {
         final dispatched = <PageEditAction>[];
-        pageSystem.actionDispatcher.addListener(dispatched.add);
+        pageSystem.actionDispatcher.addListener((pageId, action) => dispatched.add(action));
         addTextBlock('b1', 'ab');
         addTextBlock('b2', 'cd');
         setCursor('b2', 0, 0);
@@ -364,7 +494,7 @@ void main() {
 
       test('deleteTextForward at block end records the merge in the dispatcher', () {
         final dispatched = <PageEditAction>[];
-        pageSystem.actionDispatcher.addListener(dispatched.add);
+        pageSystem.actionDispatcher.addListener((pageId, action) => dispatched.add(action));
         addTextBlock('b1', 'ab');
         addTextBlock('b2', 'cd');
         setCursor('b1', 0, 2);
@@ -384,7 +514,7 @@ void main() {
 
       test('deleteSelection captures the ordered range in the dispatched action', () {
         final dispatched = <PageEditAction>[];
-        pageSystem.actionDispatcher.addListener(dispatched.add);
+        pageSystem.actionDispatcher.addListener((pageId, action) => dispatched.add(action));
         addTextBlock('b1', 'ab');
         addTextBlock('b2', 'cd');
         // Reversed anchor/extent: the captured range must be document-ordered.

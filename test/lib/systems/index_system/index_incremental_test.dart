@@ -3,14 +3,14 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Incremental index apply (этап 6 MEDIUM fix): a local save and a sync
-// round's merged suffix update ONLY the affected rows of the derived index
-// and the normalized merge-state cache — never the whole history.
-// These tests pin the contract:
+// Incremental index apply (ADR-0015, sync-transactions-v3 §11): a local save
+// and a sync round's merged suffix update ONLY the affected rows of the
+// derived index and the normalized merge-state cache — never the whole
+// history. These tests pin the contract:
 // - incremental apply == full rebuild (canonicalSnapshot of the cached
 //   state, search, backlinks, block queries, calendar, occurrences);
-// - applied-transaction summaries and unaffected block rows stay
-//   byte-identical after later applies (stored per-row proof, not timing);
+// - unaffected block rows stay byte-identical after later applies (stored
+//   per-row proof, not timing);
 // - a failed apply rolls back EVERYTHING (derived rows + cache + positions).
 
 import 'dart:convert';
@@ -51,7 +51,7 @@ void main() {
   /// propagation), a property delete, a tombstone, an explicit resolution,
   /// and an identity clash on the first page.
   ({List<SyncTransaction> txs, MergeState finalState}) buildScenario() {
-    final engine = SyncV3MergeEngine();
+    final engine = MergeEngine();
     final state = MergeState();
     final alice = TxFactory('aaaaaaaa-0000-4000-8000-000000000001', '00000000-1111-4000-8000-000000000001');
     final bob = TxFactory('bbbbbbbb-0000-4000-8000-000000000002', '00000000-2222-4000-8000-000000000002');
@@ -113,7 +113,7 @@ void main() {
 
     final incr = await openSystem('incr');
     final running = MergeState();
-    final engine = SyncV3MergeEngine();
+    final engine = MergeEngine();
     for (final tx in scenario.txs) {
       expect(engine.apply(running, tx).status, ApplyStatus.applied);
       await incr.applyTransactions(state: running, applied: [tx]);
@@ -146,7 +146,7 @@ void main() {
     final scenario = buildScenario();
     final incr = await openSystem('incr');
     final running = MergeState();
-    final engine = SyncV3MergeEngine();
+    final engine = MergeEngine();
     for (final tx in scenario.txs.take(3)) {
       expect(engine.apply(running, tx).status, ApplyStatus.applied);
       await incr.applyTransactions(state: running, applied: [tx]);
@@ -181,7 +181,7 @@ void main() {
     final scenario = buildScenario();
     final incr = await openSystem('incr');
     final running = MergeState();
-    final engine = SyncV3MergeEngine();
+    final engine = MergeEngine();
     for (final tx in scenario.txs.take(2)) {
       expect(engine.apply(running, tx).status, ApplyStatus.applied);
       await incr.applyTransactions(state: running, applied: [tx]);
@@ -236,7 +236,7 @@ void main() {
     final scenario = buildScenario();
     final system = await openSystem('identity');
     final running = MergeState();
-    final engine = SyncV3MergeEngine();
+    final engine = MergeEngine();
     for (final tx in scenario.txs) {
       expect(engine.apply(running, tx).status, ApplyStatus.applied);
       await system.applyTransactions(state: running, applied: [tx]);

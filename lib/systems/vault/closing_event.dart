@@ -12,6 +12,6 @@ final class ClosingEvent {
 
   Future<void> waitAll() async {
     if (_tasks.isEmpty) return;
-    await Future.wait(_tasks);
+    await Future.wait(_tasks, eagerError: false);
   }
 }

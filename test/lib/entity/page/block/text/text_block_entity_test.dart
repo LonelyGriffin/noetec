@@ -1,3 +1,8 @@
+// Noetec.
+// Copyright (c) 2026 The Noetec Authors.
+// See the AUTHORS file for the full list of contributors.
+// AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
+
 // ignore: depend_on_referenced_packages
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/entity/page/block/text/text.dart';
@@ -129,6 +134,30 @@ void main() {
         final (start, end) = block.wordBoundaryAt(5);
         expect(start, 5);
         expect(end, 5);
+      });
+    });
+
+    group('snapshot —', () {
+      test('copies mutable segments and props while preserving wireType and hasContent', () {
+        final block = TextBlockEntity(
+          id: 'b1',
+          parentId: 'p1',
+          segments: [const TextSegment(text: 'hello')],
+          props: {'status': 'todo'},
+          wireType: 'task',
+          hasContent: false,
+        );
+
+        final copy = block.snapshot();
+        block.segments.add(const TextSegment(text: ' later'));
+        block.props!['status'] = 'done';
+
+        expect(copy.id, 'b1');
+        expect(copy.parentId, 'p1');
+        expect(copy.wireType, 'task');
+        expect(copy.hasContent, isFalse);
+        expect(copy.computeAllSegmentsText(), 'hello');
+        expect(copy.props, {'status': 'todo'});
       });
     });
   });

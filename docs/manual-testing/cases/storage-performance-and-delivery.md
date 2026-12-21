@@ -1,25 +1,18 @@
-# Storage Measurements and Tuning (Simplified Architecture)
+# Storage Measurements and Tuning
 
-> **Status:** completed 2026-12-15 on Windows 11 Home (Build 26300), in debug
-> mode with `flutter test` (JIT; release/AOT was not measured). All numbers
-> below are actual outputs from the profiling harness on the real production
-> pipeline (Stage7Device / WriterStateStore / segments / seals / merge / warm
-> cache / Ed25519 / real filesystem), not estimates. Platform: Windows.
+> **Status:** measured 2026-12-20 on Windows 11 Home (Build 26300), in debug
+> mode with `flutter test` (JIT; release/AOT was not measured). The values below
+> are outputs from the profiling harness on the production pipeline
+> (`VaultWriter` / `WriterStateStore` / segments / seals / merge / warm cache /
+> Ed25519 / real filesystem).
 >
-> Configuration: **final simplified architecture** — no checkpoints
-> (bootstrap/catch-up uses only replay of verified segments; the warm path uses
-> a compact merge-state cache), minimal exact-byte seals without NFC and without
-> a `previousSegmentHash` chain, independent tombstones, compact merge state
-> (values only at heads), a warm cache in the rebuildable index, a single
-> `VerifiedStreamReader`, and a normal sync round with a cached-frontier filter
-> (sealed history below the cached head is not read). There is one storage
-> tuning threshold: active→sealed rotation at 1 MiB of covered bytes.
->
-> **Journal-only note (2026-12-20):** the measurements below from 2026-12-14/15
-> predate live-page removal. A fresh journal-only `VaultWriter` measurement is
-> recorded separately below. The historical `JSON projections` row is retained
-> only as historical context; the current model writes no `pages/` files and saves
-> via `outbox + own head → blobs → journal → merge + index → complete`.
+> Configuration: journal-only storage with no checkpoints, minimal exact-byte
+> seals, independent tombstones, compact merge-state, a rebuildable warm cache,
+> a single `VerifiedStreamReader`, and cached-frontier filtering during sync.
+> Active segments rotate at 1 MiB of covered bytes. Saves follow
+> `outbox + own head → blobs → journal → merge + index → complete` and write no
+> live `pages/` files. Historical checkpoint and JSON-projection measurements
+> are [archived](../../archive/storage-performance-2026-12-15.md).
 
 ## How to reproduce
 
@@ -46,52 +39,16 @@ non-head values and full changes are absent from merge state.
 Regression tests for delivery/rotation/bind/gap/frontier behavior:
 
 ```bash
-flutter test test/lib/systems/sync_v3_system/stage8_delivery_and_tuning_test.dart
-flutter test test/lib/systems/sync_v3_system/stage5_warm_restart_test.dart
+flutter test test/lib/systems/sync_v3_system/delivery_and_rotation_test.dart
+flutter test test/lib/systems/sync_v3_system/warm_restart_test.dart
 flutter test test/lib/systems/sync_v3_system/sync_pipeline_test.dart
 flutter test test/lib/systems/stream_v3_system/verified_stream_reader_test.dart
 ```
 
-## Baseline of the previous model (measured 2026-12-14, configuration with checkpoints)
+## Journal-only measurement (2026-12-20)
 
-One active segment file grew indefinitely, and every save rebuilt and signed
-the entire file; bootstrap relied on checkpoint infrastructure (now removed).
-The numbers are retained as a historical reference point; comparison with the
-current configuration below is cautious (the save path has a different code
-base).
-
-| Metric | Value (previous model) |
-|---|---|
-| save at tx 10 / 400 / 1200 | 31 ms / 96 ms / **210 ms** |
-| Total time to build 1200 saves | **151.7 s** (quadratic growth) |
-| `.sync` after history | 2 files, 1,045,925 bytes (active ~1 MiB) |
-| cold open (bind) | 480 ms |
-| warm open | 533 ms |
-| isolated full replay (1202 tx) | 307 ms |
-| watcher scan (2 files) | 19 ms |
-
-## Earlier actual numbers (measured 2026-12-15, after eliminating full rebuild on cache hit)
-
-| Metric | Value (configuration at that time) |
-|---|---|
-| save at tx 10 / 200 / 400 / 800 / 1200 (active segment grows to ~1 MiB) | 29.7 / 74.6 / 134.2 / 207.7 / **220.3 ms** |
-| **save with a small segment (24 KiB rotation threshold), tx 10 / 100 / 200 / 400** | **24.7 / 26.3 / 41.0 / 27.3 ms** — no O(history) growth from the index/cache |
-| Total time to build 1200 saves | **182.1 s** (debug JIT) |
-| One save after warm restart (tx 1201) | 376.5 ms |
-| `.sync` after history | **4 files, 1,046,973 bytes** (1,045,268-byte active segment, `state.json`, `users.json`, `devices/<userId>.json`) |
-| Page JSON projections (historical 2026-12-15 run; removed in journal-only) | 1 file, 446 bytes (no live page projection files exist today) |
-| **Cold bootstrap of a NEW device** (fully completed bind + its first sync chain + persisted cache) | **927 ms**: 1 segment file (1,045,428 bytes) fetched+verified, **1201 tx** merged, fingerprint and cache matched the publisher |
-| **Warm restart** (cache hit, same completion boundaries) | **476 ms**, local segment reads: **2 files** (active head on bind and on the first round); sealed history below the head was not read; no full cache rebuild on a hit |
-| **Normal sync round** (warm, nothing new) | **18 ms**, 0 segment files fetched; while the head is actively growing, only the head file is read |
-| **Verified full replay** (verify + merge = the real cold path) | **706 ms** for 1202 transactions (linear) |
-| Watcher scan (2 files) | cold 16 ms → warm 17 ms |
-| Coverage gaps after building history | 0 |
-
-### Journal-only measurement (2026-12-20)
-
-The same profiling harness passed after live-page removal. These are debug JIT
-numbers on the same Windows host; they are a control measurement, not a benchmark
-with statistically significant repetition.
+These are debug JIT numbers on the same Windows host; they are a control
+measurement, not a benchmark with statistically significant repetition.
 
 | Metric | Journal-only result |
 |---|---|
@@ -162,11 +119,11 @@ derived tables (including all transaction summaries), and a complete
 ## Reading the numbers
 
 - **The remaining save cost is the active segment, not history.** With a fixed
-  small segment (24 KiB rotation threshold), save stays within 24.7→27.3 ms
-  across all 400 saves. The growth from 29.7 to 220.3 ms in the main scenario
+  small segment (24 KiB rotation threshold), save stays within 17.8→19.3 ms
+  across all 400 saves. The growth from 20.0 to 223.8 ms in the main scenario
   is linear re-signing of the growing prefix (up to ~1 MiB); the 1 MiB rotation
   threshold bounds it with one jump per segment. In the 1200-save scenario,
-  rotation had not yet occurred (1,045,268 < 1,048,576 bytes), so total history
+  rotation had not yet occurred (1,045,428 < 1,048,576 bytes), so total history
   build time is quadratic within a segment and linear between segments. This is
   the measured rationale for rotation; history (`merge_state`, summaries,
   derived tables) no longer contributes to save cost.
@@ -192,15 +149,15 @@ A fresh device materializes an empty local mirror on bind (the cold path), and
 its first sync round catches up through the normal pipeline: fetch, verify,
 merge 1201 transactions, fingerprint matches the publisher byte for byte, the
 new device's `ownHead` remains 0 (its own history is not rewritten), and no
-duplicate welcome is created. The profile measures this end to end (927 ms,
+duplicate welcome is created. The profile measures this end to end (918 ms,
 including sync-chain completion and cache persistence).
 
 ### Why warm and cold used to take similar time
 
 The previous warm-path implementation read and verified the cache's entire
 causal history, defeating the purpose of fast restoration. Now the cache stores
-only current state and stream frontiers: warm (476 ms) is faster than cold
-(927 ms) in the same full measurement, including sync-chain completion and
+only current state and stream frontiers: warm (492 ms) is faster than cold
+(918 ms) in the same full measurement, including sync-chain completion and
 cache persistence. History still remains in the journal and is loaded
 selectively when needed rather than on every startup.
 
@@ -208,7 +165,7 @@ selectively when needed rather than on every startup.
 
 | Threshold | Value | Rationale |
 |---|---|---|
-| Active→sealed rotation | 1 MiB of covered bytes | A full rewrite of ~220 ms in the latest measurement (debug JIT) occurs infrequently; the segment remains small for delivery and diffing. This is a local performance policy, not a security contract (plan §8). |
+| Active→sealed rotation | 1 MiB of covered bytes | A full rewrite of ~224 ms in the latest measurement (debug JIT) occurs infrequently; the segment remains small for delivery and diffing. This is a local performance policy, not a security contract (plan §8). |
 
 Cold packing is NOT implemented: there is no measured evidence that it is needed
 (files are text, segments are ≤ 1 MiB, and replay is linear and sub-second).
@@ -245,14 +202,14 @@ Cold packing is NOT implemented: there is no measured evidence that it is needed
    files and `state.json` are always reread — a same-stamp rewrite of a mutable
    file cannot be silently absorbed. The cache benefit for immutable files is
    preserved.
-7. **Rounds and warm restart do not read sealed history below the frontier**
-   (stage 6): one cached-frontier filter (`filterSegmentsAtOrAboveFrontier`) is
+7. **Rounds and warm restart do not read sealed history below the frontier**:
+   one cached-frontier filter (`filterSegmentsAtOrAboveFrontier`) is
    shared by warm bind and normal rounds; the head (of either role) and
    everything newer are checked, and streams without a cached position are read
    in full; fork/finalization decisions are still made by the single
    `VerifiedStreamReader` (`sync_pipeline_test.dart` regression, with reads
    counted by the profile).
-8. **Ancestry traversals are iterative** (stage 6): `isAncestorVersion` /
+8. **Ancestry traversals are iterative**: `isAncestorVersion` /
    `isAncestorTransaction` are non-recursive — deep history (a profiling test
    with a 100k chain) does not overflow the stack; a visited-node guard ends
    traversal when corrupted metadata contains a cycle.

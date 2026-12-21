@@ -25,11 +25,11 @@ import 'package:noetec/systems/storage_engine/vault_writer.dart';
 import 'package:noetec/systems/stream_v3_system/segment_file_publisher.dart';
 import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
 import 'package:noetec/systems/sync_v3_system/merge_state.dart';
-import 'package:noetec/systems/sync_v3_system/sync_v3_watcher.dart';
+import 'package:noetec/systems/sync_v3_system/sync_area_watcher.dart';
 import 'package:path/path.dart' as p;
 
-import '../sync_v3_system/stage7_harness.dart' show StubDeviceService, StubRegistryService, StubTrustStore, StubUserService;
-import '../sync_v3_system/sync_v3_stage4_harness.dart';
+import '../../../helpers/journal_test_vault.dart';
+import '../../../helpers/vault_runtime_harness.dart' show StubDeviceService, StubRegistryService, StubTrustStore, StubUserService;
 
 final class _Clock implements StorageClock {
   var _ms = 1700000000000;
@@ -77,7 +77,7 @@ final class _ControllableIndex implements StorageIndex {
   String? get storageIndexError => _inner.storageIndexError;
 
   @override
-  Stream<SyncFileEvent> get journalEvents => _inner.journalEvents;
+  Stream<SyncFileEvent> get syncAreaEvents => _inner.syncAreaEvents;
 
   @override
   Future<void> openForVault(String vaultRoot) async {
@@ -213,11 +213,11 @@ void main() {
         deviceService: StubDeviceService(DeviceIdentity(uuid: dev1, name: 'Direct Device', createdAt: DateTime.utc(2026), lastHlc: null)),
         trustStore: StubTrustStore(registries.ownerKeys.publicKeyBase64Url),
         crypto: CryptoServiceImpl(),
-        idService: IdService(),
+        idService: IdServiceImpl(),
         clock: _Clock(),
       );
 
-      expect(writer.status.value, SyncV3Status.ready);
+      expect(writer.status.value, VaultRuntimeStatus.ready);
       final created = await writer.createPage(title: 'direct');
       expect(writer.listPages().single.rootProps['title'], 'direct');
       expect(writer.readPage(created.pageId)?.blocks, hasLength(1));
@@ -247,16 +247,16 @@ void main() {
         deviceService: StubDeviceService(DeviceIdentity(uuid: dev1, name: 'Device 1', createdAt: DateTime.utc(2026), lastHlc: null)),
         trustStore: StubTrustStore(registries.ownerKeys.publicKeyBase64Url),
         crypto: CryptoServiceImpl(),
-        idService: IdService(),
+        idService: IdServiceImpl(),
         hlcService: _Clock(),
         segmentPublisher: gated,
       )..init();
       await writer.ready;
-      expect(writer.status.value, SyncV3Status.ready);
+      expect(writer.status.value, VaultRuntimeStatus.ready);
 
       final store = writer.writerState!;
-      final roundEvents = <SyncV3Round>[];
-      final roundSub = writer.rounds.listen(roundEvents.add);
+      final changeEvents = <VaultChangesEvent>[];
+      final changesSub = writer.changes.listen(changeEvents.add);
 
       final saveFuture = writer.createPage(title: 'in-flight');
       await gated.entered.future.timeout(const Duration(seconds: 10));
@@ -284,13 +284,13 @@ void main() {
       await Future.wait([closing, closingAgain]).timeout(const Duration(seconds: 10));
       expect(await queuedSaveOutcome, isA<StateError>());
       expect(await duringCloseOutcome, isA<StateError>());
-      await roundSub.cancel();
+      await changesSub.cancel();
 
       expect(created.pageId, isNotEmpty);
       expect(writer.isBound, isFalse);
       expect(writer.writerState, isNull);
       expect(writer.listPages(), isEmpty, reason: 'state reset happens after the in-flight save finished, never interleaved with it');
-      expect(roundEvents.where((event) => !event.remote), hasLength(1));
+      expect(changeEvents.where((event) => !event.remote), hasLength(1));
 
       final reopened = WriterStateStore.open(WriterStateStore.stateFilePathFor(vault.root.path));
       try {
@@ -330,12 +330,12 @@ void main() {
         deviceService: deviceService,
         trustStore: StubTrustStore(registries.ownerKeys.publicKeyBase64Url),
         crypto: CryptoServiceImpl(),
-        idService: IdService(),
+        idService: IdServiceImpl(),
         hlcService: _Clock(),
       )..init();
       await writer.ready;
 
-      expect(writer.status.value, SyncV3Status.error);
+      expect(writer.status.value, VaultRuntimeStatus.error);
       expect(writer.writerState, isNull);
       expect(writer.isBound, isFalse);
       expect(writer.writerStateRecoveryRequired.value, isFalse);
@@ -353,13 +353,13 @@ void main() {
       // A pre-bind failure must not wipe vault/root context needed for a retry.
       registry.failNextAddDevice = true;
       await expectLater(writer.recoverLostWriterState(), throwsA(isA<StateError>()));
-      expect(writer.status.value, SyncV3Status.error);
+      expect(writer.status.value, VaultRuntimeStatus.error);
       expect(writer.recoveryError.value, contains('injected addDevice failure'));
 
       // A retry finds the vault again and fails at the injected rebind error (not `no vault is open`).
       // A rebind failure inside recovery must fail the recovery call, not report success.
       await expectLater(writer.recoverLostWriterState(), throwsA(isA<StateError>()));
-      expect(writer.status.value, SyncV3Status.error);
+      expect(writer.status.value, VaultRuntimeStatus.error);
       expect(writer.writerState, isNull);
       expect(writer.isBound, isFalse);
       expect(writer.recoveryError.value, contains('injected merge cache failure'));
@@ -375,7 +375,7 @@ void main() {
 
       final newDeviceId = deviceService.currentDevice!.uuid;
       expect(newDeviceId, isNot(dev1));
-      expect(writer.status.value, SyncV3Status.ready, reason: writer.recoveryError.value);
+      expect(writer.status.value, VaultRuntimeStatus.ready, reason: writer.recoveryError.value);
       expect(writer.isBound, isTrue);
       expect(writer.writerState!.identity.deviceId, newDeviceId);
       expect(writer.ownStreamId!.deviceId, newDeviceId);
@@ -387,7 +387,7 @@ void main() {
       expect(writer.writerState!.ownHead.lastSeq, 1);
       lifecycle.emitCreated(entity);
       await writer.ready.timeout(const Duration(seconds: 10));
-      expect(writer.status.value, SyncV3Status.ready, reason: writer.recoveryError.value);
+      expect(writer.status.value, VaultRuntimeStatus.ready, reason: writer.recoveryError.value);
       expect(writer.writerState!.identity.deviceId, newDeviceId);
       expect(writer.writerState!.ownHead.lastSeq, 1, reason: 'force-create for recovery must not leak into later ordinary binds');
     } finally {
@@ -421,7 +421,7 @@ void main() {
         deviceService: StubDeviceService(DeviceIdentity(uuid: dev1, name: 'Device 1', createdAt: DateTime.utc(2026), lastHlc: null)),
         trustStore: StubTrustStore(registries.ownerKeys.publicKeyBase64Url),
         crypto: CryptoServiceImpl(),
-        idService: IdService(),
+        idService: IdServiceImpl(),
         hlcService: _Clock(),
       )..init();
       final initialReady = writer.ready;
@@ -429,12 +429,12 @@ void main() {
       unawaited(initialReady.then((_) => readyCompleted = true));
 
       await openEntered.future.timeout(const Duration(seconds: 10));
-      expect(writer.status.value, SyncV3Status.initializing);
+      expect(writer.status.value, VaultRuntimeStatus.initializing);
       expect(writer.writerState, isNull);
 
-      var roundEvents = 0;
+      var changeEvents = 0;
       var roundsDone = false;
-      final roundSub = writer.rounds.listen((_) => roundEvents++, onDone: () => roundsDone = true);
+      final changesSub = writer.changes.listen((_) => changeEvents++, onDone: () => roundsDone = true);
       var closeDone = false;
       final closing = writer.close();
       unawaited(closing.then((_) => closeDone = true));
@@ -448,20 +448,20 @@ void main() {
       await Future.wait([closing, closingAgain]).timeout(const Duration(seconds: 10));
       expect(closeDone, isTrue);
       expect(roundsDone, isTrue);
-      await roundSub.cancel();
+      await changesSub.cancel();
 
       expect(writer.isBound, isFalse);
       expect(writer.writerState, isNull);
       expect(await File(statePath).exists(), isFalse, reason: 'aborted bind must not create or open writer state after close');
       final statusAfterClose = writer.status.value;
-      expect(statusAfterClose, isNot(SyncV3Status.ready));
-      expect(statusAfterClose, isNot(SyncV3Status.error));
+      expect(statusAfterClose, isNot(VaultRuntimeStatus.ready));
+      expect(statusAfterClose, isNot(VaultRuntimeStatus.error));
 
       expect(await writer.runSyncRound(), isNull);
       await expectLater(writer.createPage(title: 'after-close'), throwsA(isA<StateError>()));
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(writer.status.value, statusAfterClose, reason: 'no status writes may land after dispose finished');
-      expect(roundEvents, 0);
+      expect(changeEvents, 0);
       expect(writer.writerState, isNull);
 
       await realIndex.dispose();
@@ -495,12 +495,12 @@ void main() {
         deviceService: StubDeviceService(DeviceIdentity(uuid: dev1, name: 'Device 1', createdAt: DateTime.utc(2026), lastHlc: null)),
         trustStore: StubTrustStore(registries.ownerKeys.publicKeyBase64Url),
         crypto: CryptoServiceImpl(),
-        idService: IdService(),
+        idService: IdServiceImpl(),
         hlcService: _Clock(),
         segmentPublisher: gated,
       )..init();
       await writer.ready;
-      expect(writer.status.value, SyncV3Status.ready);
+      expect(writer.status.value, VaultRuntimeStatus.ready);
       final store = writer.writerState!;
 
       final saveFuture = writer.createPage(title: 'survives-reopen');
@@ -522,7 +522,7 @@ void main() {
       await reopenReady.timeout(const Duration(seconds: 10));
 
       expect(created.pageId, isNotEmpty);
-      expect(writer.status.value, SyncV3Status.ready, reason: writer.recoveryError.value);
+      expect(writer.status.value, VaultRuntimeStatus.ready, reason: writer.recoveryError.value);
       expect(writer.isBound, isTrue);
       expect(writer.writerState, isNot(same(store)));
       expect(writer.writerState!.pendingPublications(), isEmpty);
@@ -559,11 +559,11 @@ void main() {
         deviceService: deviceService,
         trustStore: StubTrustStore(registries.ownerKeys.publicKeyBase64Url),
         crypto: CryptoServiceImpl(),
-        idService: IdService(),
+        idService: IdServiceImpl(),
         hlcService: _Clock(),
       )..init();
       await writer.ready;
-      expect(writer.status.value, SyncV3Status.error);
+      expect(writer.status.value, VaultRuntimeStatus.error);
 
       // Recovery would succeed if allowed to run; B is requested synchronously before its queued turn.
       index.failLoadCache = false;
@@ -577,7 +577,7 @@ void main() {
 
       expect(registry.addDeviceCalls, 0, reason: 'a recovery superseded before its turn must not register a new device');
       expect(deviceService.currentDevice!.uuid, dev1, reason: 'a superseded recovery must not reset device identity');
-      expect(writer.status.value, SyncV3Status.ready, reason: writer.recoveryError.value);
+      expect(writer.status.value, VaultRuntimeStatus.ready, reason: writer.recoveryError.value);
       expect(writer.isBound, isTrue);
       expect(p.normalize(writer.writerState!.path), p.normalize(WriterStateStore.stateFilePathFor(vaultB.root.path)), reason: 'writer must end up bound to B');
 

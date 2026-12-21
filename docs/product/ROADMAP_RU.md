@@ -73,7 +73,7 @@ page ID. Старые vault и сессии не мигрируются. См. [
 - ✅ Движок модульного монолита внутри существующего пакета
   - ✅ Pure-Dart `VaultWriter` владеет жизненным циклом хранилища, сохранениями, раундами синхронизации, merge/index, разрешением конфликтов, восстановлением и материализованными страницами без импорта Flutter UI
   - ✅ Read-only `VaultReader` открывается с явным trust anchor и не имеет побочных эффектов (не требует локальную идентификацию или writer state, не создаёт каталоги и не изменяет vault)
-  - ✅ Адаптер приложения (`SyncV3System`) преобразует события движка в существующее реактивное UI-состояние; параллельного пути оркестрации нет
+  - ✅ Адаптер приложения (`VaultRuntimeAdapter`) преобразует события движка в существующее реактивное UI-состояние; параллельного пути оркестрации нет
 - ✅ Долговременная цепочка сохранения: `outbox + own head → blobs → journal → merge + index → complete`
 - ✅ Границы локального хранения
   - ✅ `.noetec/state.sqlite` хранит незаменимое состояние записи и несохранённые ветки
@@ -85,7 +85,7 @@ page ID. Старые vault и сессии не мигрируются. См. [
   - ✅ Страницы для редактора и каталога материализуются напрямую из merge state; файлы в `pages/` не записываются
   - ✅ `.noetec/session.json` хранит `open_page_ids` и `active_page_id`
 - ✅ Проверка на Windows и приёмка M2
-  - ✅ Автоматический базовый набор: 507 unit-тестов и 5 integration-файлов Windows (`editor_interaction_test.dart`, `saved_restart_test.dart`, `unsaved_restart_test.dart`, `user_device_management_test.dart`, `storage_recovery_test.dart`)
+  - ✅ Автоматический базовый набор: unit/widget-тесты и Windows integration-сценарии (`editor_interaction_test.dart`, `saved_restart_test.dart`, `unsaved_restart_test.dart`, `user_device_management_test.dart`, `storage_recovery_test.dart`)
   - ✅ `storage_recovery_test.dart` покрывает удаление `.noetec/cache/` и потерю `state.sqlite` с `Start a new device identity`
   - ✅ Пользователь засчитал M2 по автотестам; реальный force kill процесса ОС также успешно проверен вручную (integration-тесты пересоздают приложение внутри тестового раннера, а не завершают процесс ОС)
 

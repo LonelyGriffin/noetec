@@ -165,7 +165,7 @@ final class IndexStore {
     _db.execute('CREATE VIRTUAL TABLE IF NOT EXISTS block_fts USING fts5(block_id UNINDEXED, text)');
   }
 
-  /// Creates the version-1 schema. Called by [open] on first creation.
+  /// Creates the index schema. Called by [open] on first creation.
   static void createSchema(Database db) {
     db.execute('''
       CREATE TABLE IF NOT EXISTS meta (
@@ -255,7 +255,8 @@ final class IndexStore {
         covered_bytes INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (stream_id, segment_id)
       );
-      -- Cached remote verification positions (§10): the ONLY rows that are
+      -- Cached remote verification positions (sync-transactions-v3 §10):
+      -- the ONLY rows that are
       -- knowledge rather than pure derivation, and whose loss is accepted.
       -- The head is stored as its verified content identity (never a raw
       -- file digest).
@@ -269,14 +270,15 @@ final class IndexStore {
         is_active INTEGER NOT NULL DEFAULT 0,
         suspended INTEGER NOT NULL DEFAULT 0
       );
-      -- View-scoped placements: (viewId, blockId) contexts (invariant 9).
+      -- View-scoped placements: (viewId, blockId) contexts (ADR-0011).
       CREATE TABLE IF NOT EXISTS view_placements (
         view_id TEXT NOT NULL,
         block_id TEXT NOT NULL,
         data_json TEXT NOT NULL,
         PRIMARY KEY (view_id, block_id)
       );
-      -- The NORMALIZED compact merge-state cache (warm restart, §11):
+      -- The NORMALIZED compact merge-state cache (warm restart,
+      -- sync-transactions-v3 §11):
       -- independent rows — one per block, one per applied-transaction
       -- summary, plus a schemas meta row — so an incremental apply rewrites
       -- only the rows it touched instead of the whole history. Every row is
@@ -655,13 +657,14 @@ final class IndexStore {
     ];
   }
 
+  /// Total block rows, including retired and identity-conflicted blocks.
   int get blockCount => _db.select('SELECT COUNT(*) AS c FROM blocks').first['c'] as int;
 
   // --------------------------------------------------------------- queries
 
   /// Blocks referencing [targetId] by ID — backlinks. The occurrence leads
   /// to the target's home block; the source block is where the reference
-  /// renders (§5). Retired and identity-conflicted sources are excluded:
+  /// renders (ADR-0011). Retired and identity-conflicted sources are excluded:
   /// they are not part of the displayed tree.
   List<Backlink> backlinks(String targetId) {
     return [
@@ -740,7 +743,7 @@ final class IndexStore {
   /// Resolves the occurrences of a ref/query block to their HOME blocks.
   /// A `query` block computes its spec from the index on every call; a ref
   /// occurrence resolves to the referenced block itself. Nothing is written
-  /// back into the tree (§5 invariants 5–8).
+  /// back into the tree (ADR-0011).
   List<Occurrence> occurrencesOf(String blockId) {
     final block = _blockRow(blockId);
     if (block == null) {

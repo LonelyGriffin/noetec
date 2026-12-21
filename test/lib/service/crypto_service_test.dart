@@ -211,7 +211,7 @@ void main() {
     });
   });
 
-  group('CryptoServiceImpl.generateEd25519KeyPair — (NOET-28)', () {
+  group('CryptoServiceImpl.generateEd25519KeyPair —', () {
     // §2 says devices have no independent authorization keys ("Devices do not
     // have independent authorization keys"); a device is a `deviceId` plus a
     // signed device-registry record. The primitive stays as a generic Ed25519
@@ -229,27 +229,6 @@ void main() {
       // Keys are independent across generations (not derived from a shared seed).
       final next = await service.generateEd25519KeyPair();
       expect(next.publicKeyBase64Url, isNot(pair.publicKeyBase64Url));
-    });
-  });
-
-  group('normalizeToBase64Url (docs/contracts/sync-security-v3.md §2 base64url encoding) —', () {
-    test('re-encodes a legacy padded standard-base64 value to base64url no-pad', () {
-      final bytes = List<int>.generate(32, (i) => (i * 13) % 251);
-      final legacy = base64Encode(Uint8List.fromList(bytes));
-      expect(legacy.contains('='), isTrue, reason: 'precondition: padded legacy form');
-
-      final normalized = normalizeToBase64Url(legacy);
-      expect(normalized.contains('='), isFalse);
-      expect(normalized.contains('+'), isFalse);
-      expect(normalized.contains('/'), isFalse);
-      expect(base64UrlDecode(normalized), bytes);
-      expect(normalized, base64UrlEncodeNoPad(bytes));
-    });
-
-    test('leaves an already-base64url no-pad value unchanged', () {
-      final bytes = List<int>.generate(32, (i) => (i * 7) % 251);
-      final url = base64UrlEncodeNoPad(bytes);
-      expect(normalizeToBase64Url(url), url);
     });
   });
 }

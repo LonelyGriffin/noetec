@@ -5,7 +5,7 @@
 
 import '../../entity/page/page_edit_action.dart';
 
-typedef ActionListener = void Function(PageEditAction action);
+typedef ActionListener = void Function(String pageId, PageEditAction action);
 
 class PageActionDispatcher {
   final List<ActionListener> _listeners = [];
@@ -18,9 +18,9 @@ class PageActionDispatcher {
     _listeners.remove(listener);
   }
 
-  void dispatch(PageEditAction action) {
+  void dispatch(String pageId, PageEditAction action) {
     for (final listener in List.of(_listeners)) {
-      listener(action);
+      listener(pageId, action);
     }
   }
 }

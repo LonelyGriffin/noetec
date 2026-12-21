@@ -23,10 +23,10 @@ import 'package:noetec/systems/sync_v3_system/merge_state.dart';
 import 'sync_v3_harness.dart';
 
 void main() {
-  late SyncV3MergeEngine engine;
+  late MergeEngine engine;
 
   setUp(() {
-    engine = SyncV3MergeEngine();
+    engine = MergeEngine();
   });
 
   ({MergeState state, ValueVersionId pageCreated, ValueVersionId c1Placement, ValueVersionId c2Placement, TxFactory alice, TxFactory bob}) setupTree() {
@@ -792,6 +792,49 @@ void main() {
     final tombstone = state.block('x').tombstone!;
     expect(tombstone.deleteVersions.map((d) => d.canonical), [ValueVersionId(v2.txId, 0).canonical, ValueVersionId(v10.txId, 0).canonical]);
     expect(tombstone.deleteVersion, ValueVersionId(v2.txId, 0), reason: 'the numeric order (#2 < #10) picks the primary, not the lexical one');
+  });
+
+  test('a cross-stream change causally after a delete is rejected as targeting a retired block', () {
+    final state = MergeState();
+    final alice = TxFactory('aaaaaaaa-0000-4000-8000-000000000001', '00000000-1111-4000-8000-000000000001');
+    final bob = TxFactory('bbbbbbbb-0000-4000-8000-000000000002', '00000000-1111-4000-8000-000000000002');
+    final create = alice.build((c) {
+      c.create('p', 'page');
+      c.create('x', 'paragraph', parent: 'p', order: 'a');
+    });
+    expect(engine.apply(state, create).status, ApplyStatus.applied);
+    final xPlacement = ValueVersionId(create.txId, 1);
+    final delete = alice.build((c) => c.delete('x', base: [xPlacement]));
+    expect(engine.apply(state, delete).status, ApplyStatus.applied);
+
+    final edit = bob.build(
+      (c) => c.field('x', 'content', base: const [], value: ChangeList.text('knowing edit')),
+      alsoParents: [delete.txId],
+    );
+    expect(engine.apply(state, edit).status, ApplyStatus.rejected, reason: 'bob listed the delete as a causal parent, so the retirement precedes his edit');
+
+    final move = TxFactory('bbbbbbbb-0000-4000-8000-000000000002', '00000000-1111-4000-8000-000000000003').build(
+      (c) => c.placement('x', parent: 'p', order: 'b', base: [xPlacement]),
+      alsoParents: [delete.txId],
+    );
+    expect(engine.apply(state, move).status, ApplyStatus.rejected);
+
+    final createUnder = TxFactory(
+      'bbbbbbbb-0000-4000-8000-000000000002',
+      '00000000-1111-4000-8000-000000000004',
+    ).build((c) => c.create('child', 'paragraph', parent: 'x'), alsoParents: [delete.txId]);
+    expect(engine.apply(state, createUnder).status, ApplyStatus.rejected);
+
+    final carol = TxFactory('cccccccc-0000-4000-8000-000000000003', '00000000-1111-4000-8000-000000000005');
+    final concurrentEdit = carol.build((c) => c.field('x', 'content', base: const [], value: ChangeList.text('concurrent')));
+    expect(engine.apply(state, concurrentEdit).status, ApplyStatus.applied);
+    final keepAlive = carol.build(
+      (c) => c.resolveStructure('x', parent: 'p', order: 'a', base: [ValueVersionId(delete.txId, 0), ValueVersionId(concurrentEdit.txId, 0)]),
+      alsoParents: [delete.txId],
+    );
+    expect(engine.apply(state, keepAlive).status, ApplyStatus.applied);
+    final afterRestore = carol.build((c) => c.delete('x', base: [ValueVersionId(keepAlive.txId, 0)]), alsoParents: [keepAlive.txId]);
+    expect(engine.apply(state, afterRestore).status, ApplyStatus.applied, reason: 'a delete causally after a keep-alive legitimately retires the restored block');
   });
 
   test('fractional order keys generate deterministically between neighbors', () {

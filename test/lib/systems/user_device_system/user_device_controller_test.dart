@@ -16,32 +16,6 @@ import '../../../helpers/user_device_harness.dart';
 /// authorized restore. Device revocation is not independent user-key
 /// revocation, and a bare public key never authorizes participation.
 
-/// Runs [start] and swallows any error the command rethrows. The failure is
-/// observed via the command's [Command.errors] notifier (asserted by the
-/// caller), not the thrown exception.
-///
-/// [`Command.runAsync`] rethrows on an error (it completes its future with
-/// the error after routing it through the error filter), so a bare `await`
-/// would fail the test. The side effects (state, error) are what we assert on.
-Future<void> runSwallow(Future<void> Function() start) async {
-  try {
-    await start();
-  } catch (_) {
-    // Expected for the error paths under test; the command surfaces the error
-    // on its `errors` notifier, which the assertion below the call checks.
-  }
-}
-
-/// Waits until [command] has recorded an error on its [Command.errors]
-/// notifier. The notifier is populated by a deferred `listen_it` listener, so
-/// it may not be set the instant `runAsync` rethrows; poll for it.
-Future<void> settleErrors(Command command) async {
-  final deadline = DateTime.now().add(const Duration(seconds: 5));
-  while (command.errors.value == null && DateTime.now().isBefore(deadline)) {
-    await Future<void>.delayed(const Duration(milliseconds: 2));
-  }
-}
-
 void main() {
   setUp(() {
     // The default error filter routes errors to the global handler when there

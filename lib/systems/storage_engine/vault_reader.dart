@@ -5,8 +5,10 @@
 
 import 'dart:io';
 
+import 'package:noetec/entity/page/schema/materialized_page.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/service/crypto_service.dart';
+import 'package:noetec/systems/storage_engine/page_materializer.dart';
 import 'package:noetec/systems/stream_v3_system/segment_codec.dart';
 import 'package:noetec/systems/sync_v3_system/merge_state.dart';
 import 'package:noetec/systems/sync_v3_system/sync_authorization.dart';
@@ -22,12 +24,12 @@ final class VaultTrustAnchor {
 }
 
 final class VaultReadSnapshot {
-  VaultReadSnapshot({required this.state, required List<RebuiltPage> pages, required this.appliedTransactions, required List<String> issues})
+  VaultReadSnapshot({required this.state, required List<MaterializedPage> pages, required this.appliedTransactions, required List<String> issues})
     : pages = List.unmodifiable(pages),
       issues = List.unmodifiable(issues);
 
   final MergeState state;
-  final List<RebuiltPage> pages;
+  final List<MaterializedPage> pages;
   final int appliedTransactions;
   final List<String> issues;
 
@@ -72,9 +74,9 @@ final class VaultReader {
     return _snapshot = await _load();
   }
 
-  Future<List<RebuiltPage>> listPages() async => (await readSnapshot()).pages;
+  Future<List<MaterializedPage>> listPages() async => (await readSnapshot()).pages;
 
-  Future<RebuiltPage?> readPage(String pageId) async {
+  Future<MaterializedPage?> readPage(String pageId) async {
     for (final page in (await readSnapshot()).pages) {
       if (page.pageId == pageId) return page;
     }
@@ -97,8 +99,8 @@ final class VaultReader {
       issues.add('${rebuild.pending.length} transaction(s) are pending missing causal history');
     }
     issues.addAll(rebuild.coverageGaps.map((gap) => gap.toString()));
-    final rebuilder = ProjectionRebuilder();
-    final pages = [for (final root in rebuilder.pageRoots(rebuild.state)) rebuilder.rebuildPage(rebuild.state, root)!];
+    final materializer = PageMaterializer();
+    final pages = [for (final root in materializer.pageRootIds(rebuild.state)) materializer.materializePage(rebuild.state, root)!];
     return VaultReadSnapshot(state: rebuild.state, pages: pages, appliedTransactions: rebuild.applied, issues: issues);
   }
 

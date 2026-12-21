@@ -27,26 +27,28 @@ class PageClipboardSubsystem {
 
   PageClipboardSubsystem(this._pageSystem, this._idService);
 
-  String? extractSelectionText() {
-    final page = _pageSystem.getActivePage();
+  String? extractSelectionText({String? pageId}) {
+    final page = pageId != null ? _pageSystem.openPages[pageId] : _pageSystem.getActivePage();
     if (page == null) return null;
     return _extractSelectedText(page);
   }
 
-  void paste(String text) {
-    final page = _pageSystem.getActivePage();
+  void paste(String text, {String? pageId, SelectionEntity? selection}) {
+    final page = pageId != null ? _pageSystem.openPages[pageId] : _pageSystem.getActivePage();
     if (page == null) return;
 
-    if (page.selection.value is RangeSelectionEntity) {
-      _pageSystem.editing.deleteSelection();
+    final target = selection ?? page.selection.value;
+    if (target is RangeSelectionEntity) {
+      _pageSystem.editing.deleteSelection(pageId: page.id, selection: target);
     }
 
-    final selection = page.selection.value;
-    if (selection is! SingleCursorSelectionEntity) return;
+    final current = page.selection.value;
+    if (current is! SingleCursorSelectionEntity) return;
 
-    final cursor = selection.cursorPos;
+    final cursor = current.cursorPos;
     if (cursor is! CursorPositionInTextBlock) return;
 
+    final flatOffset = cursor.flatOffsetIn(page);
     final lines = text.replaceAll('\r\n', '\n').split(RegExp(r'\n\s*\n')).map((chunk) => chunk.trim()).where((chunk) => chunk.isNotEmpty).toList();
 
     if (lines.isEmpty) return;
@@ -59,7 +61,7 @@ class PageClipboardSubsystem {
 
     // Record the paste so the durable branch WAL snapshots it (state-based:
     // the created block IDs were assigned above, at dispatch time).
-    _pageSystem.actionDispatcher.dispatch(PasteTextAction(blockId: cursor.blockId, clipboardContent: text, flatOffset: cursor.flatOffsetIn(page)));
+    _pageSystem.actionDispatcher.dispatch(page.id, PasteTextAction(blockId: cursor.blockId, clipboardContent: text, flatOffset: flatOffset));
   }
 
   String? _extractSelectedText(PageEntity page) {
@@ -122,6 +124,7 @@ class PageClipboardSubsystem {
     final normalized = normalizeSegments(newSegs);
 
     block.segments.replaceRange(0, block.segments.length, normalized);
+    block.hasContent = true;
 
     final pastedLength = pasteSegments.fold<int>(0, (sum, s) => sum + s.text.length);
     final newCursorFlat = flatOffset + pastedLength;
@@ -141,6 +144,7 @@ class PageClipboardSubsystem {
     final currentBlockNewSegs = [...before, TextSegment(text: lines.first)];
     final currentNormalized = normalizeSegments(currentBlockNewSegs);
     block.segments.replaceRange(0, block.segments.length, currentNormalized);
+    block.hasContent = true;
 
     final siblings = block.parentId == null ? page.rootBlocks : (page.getBlockById(block.parentId!)?.children ?? page.rootBlocks);
     var insertIdx = siblings.indexOf(block) + 1;

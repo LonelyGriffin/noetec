@@ -11,9 +11,9 @@
 // loudly so the worker can fall back to full materialization.
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noetec/entity/json_values.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
-import 'package:noetec/service/json_values.dart';
 import 'package:noetec/service/strict_json.dart';
 import 'package:noetec/systems/sync_v3_system/merge_engine.dart';
 import 'package:noetec/systems/sync_v3_system/merge_state.dart';
@@ -22,10 +22,10 @@ import 'package:noetec/systems/sync_v3_system/merge_state_codec.dart';
 import 'sync_v3_harness.dart';
 
 void main() {
-  late SyncV3MergeEngine engine;
+  late MergeEngine engine;
 
   setUp(() {
-    engine = SyncV3MergeEngine();
+    engine = MergeEngine();
   });
 
   String snapshotOf(MergeState state) => writeStrictJsonString(state.canonicalSnapshot(includeCoveredMetadata: false));
@@ -131,7 +131,7 @@ void main() {
       const codec = MergeStateCodec();
       final decoded = codec.decode(codec.encode(rich.state));
 
-      Object? headValue(ValueMergeState family) => family.versions[family.headKeys.first]?.value;
+      Object? headValue(FieldMergeState fieldState) => fieldState.versions[fieldState.headKeys.first]?.value;
 
       final originalProps = rich.state.block('b3').props;
       final decodedProps = decoded.block('b3').props;

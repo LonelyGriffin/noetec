@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Reactive facade over the worker-isolate index. Also owns the journal
+// Reactive facade over the worker-isolate index. Also owns the sync-area
 // watcher and suppresses already accepted file revisions.
 
 import 'dart:async';
@@ -21,8 +21,8 @@ import 'package:noetec/systems/stream_v3_system/segment_codec.dart';
 import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
 
 import 'package:noetec/systems/sync_v3_system/merge_state.dart';
+import 'package:noetec/systems/sync_v3_system/sync_area_watcher.dart';
 import 'package:noetec/systems/sync_v3_system/sync_discovery.dart';
-import 'package:noetec/systems/sync_v3_system/sync_v3_watcher.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
 import 'package:path/path.dart' as p;
 
@@ -47,7 +47,7 @@ class IndexSystem implements StorageIndex {
   /// vault automatically; when omitted it stays manual ([openForVault]).
   /// [runnerFactory] overrides runner creation (tests); a FRESH runner must
   /// be produced per bind — a disposed instance is never reused.
-  IndexSystem({VaultSystem? vaultSystem, IndexRunner Function()? runnerFactory, SyncV3Watcher Function(String syncRoot)? watcherFactory, bool spawnWorkerIsolate = true})
+  IndexSystem({VaultSystem? vaultSystem, IndexRunner Function()? runnerFactory, SyncAreaWatcher Function(String syncRoot)? watcherFactory, bool spawnWorkerIsolate = true})
     : _runnerFactory = runnerFactory,
       _watcherFactory = watcherFactory,
       _spawnWorkerIsolate = spawnWorkerIsolate {
@@ -62,7 +62,7 @@ class IndexSystem implements StorageIndex {
   }
 
   final IndexRunner Function()? _runnerFactory;
-  final SyncV3Watcher Function(String syncRoot)? _watcherFactory;
+  final SyncAreaWatcher Function(String syncRoot)? _watcherFactory;
   final bool _spawnWorkerIsolate;
   final Logger _log = Logger('IndexSystem');
 
@@ -80,7 +80,7 @@ class IndexSystem implements StorageIndex {
   Future<void>? _bindFuture;
 
   final List<StreamSubscription<dynamic>> _subscriptions = [];
-  final StreamController<SyncFileEvent> _journalEvents = StreamController<SyncFileEvent>.broadcast();
+  final StreamController<SyncFileEvent> _syncAreaEvents = StreamController<SyncFileEvent>.broadcast();
 
   /// Serializes commands and teardown. Errors belong to callers and do not
   /// poison the queue.
@@ -100,22 +100,21 @@ class IndexSystem implements StorageIndex {
 
   IndexRunner? _runner;
   String? _indexFilePath;
-  SyncV3Watcher? _watcher;
+  SyncAreaWatcher? _watcher;
   StreamSubscription<SyncFileEvent>? _watcherSubscription;
 
   // ------------------------------------------------------------- notifiers
 
   final CustomValueNotifier<IndexSystemStatus> status = CustomValueNotifier<IndexSystemStatus>(IndexSystemStatus.unbound);
-  final CustomValueNotifier<IndexRebuildSummary?> lastRebuild = CustomValueNotifier<IndexRebuildSummary?>(null);
   final CustomValueNotifier<String?> lastError = CustomValueNotifier<String?>(null);
 
-  /// The sync v3 watcher of the bound vault, or null while unbound.
-  SyncV3Watcher? get watcher => _watcher;
+  /// The sync-area watcher of the bound vault, or null while unbound.
+  SyncAreaWatcher? get watcher => _watcher;
 
-  /// Raw journal-area events of the bound watcher (stage 7 hooks the sync
-  /// pipeline here; the index itself only needs the accepted revisions).
+  /// Raw sync-area events of the bound watcher (consumed by the sync
+  /// pipeline; the index itself only needs the accepted revisions).
   @override
-  Stream<SyncFileEvent> get journalEvents => _journalEvents.stream;
+  Stream<SyncFileEvent> get syncAreaEvents => _syncAreaEvents.stream;
 
   @override
   bool get isBound => _runner != null && !_closing;
@@ -153,7 +152,7 @@ class IndexSystem implements StorageIndex {
 
   /// Binds the system to a vault root: spawns the worker isolate (when
   /// configured), opens `.noetec/cache/index.sqlite` inside it, and starts
-  /// the sync v3 watcher over the vault's `.sync` area. Failures are
+  /// the sync-area watcher over the vault's `.sync` area. Failures are
   /// reported through [status]/[lastError] and the log — never rethrown.
   @override
   Future<void> openForVault(String vaultRoot) {
@@ -191,9 +190,9 @@ class IndexSystem implements StorageIndex {
 
   void _attachWatcher(String syncRoot) {
     final factory = _watcherFactory;
-    _watcher = factory == null ? SyncV3Watcher(scanner: IoSyncDirectoryScanner(syncRoot: syncRoot)) : factory(syncRoot);
+    _watcher = factory == null ? SyncAreaWatcher(scanner: IoSyncDirectoryScanner(syncRoot: syncRoot)) : factory(syncRoot);
     _watcherSubscription = _watcher!.events.listen((event) {
-      _journalEvents.add(event);
+      _syncAreaEvents.add(event);
     });
     _watcher!.start();
   }
@@ -239,42 +238,6 @@ class IndexSystem implements StorageIndex {
     }
   }
 
-  /// The safe, supported reset: deletes ONLY the disposable index file
-  /// (and its WAL/SHM companions) and reopens an empty index. Writer state
-  /// (`.noetec/state.sqlite`), the journal, and unsaved
-  /// branches are untouched — losing the index loses optimization and the
-  /// cached remote positions (accepted rollback risk, §10), never data.
-  Future<void> resetIndex() {
-    final request = ++_lifecycleSeq;
-    _closing = true;
-    return _serializeLifecycle(() async {
-      final path = _indexFilePath;
-      if (path == null || _runner == null) {
-        throw StateError('index is not bound to a vault');
-      }
-      // Waits for queued commands and closes the old runner before the
-      // file is deleted.
-      await _teardownRunner();
-      IndexStore.deleteIndexFiles(path);
-      final fresh = await _createRunner();
-      try {
-        await fresh.send(IndexOpenCommand(path));
-      } on Object {
-        await fresh.dispose();
-        rethrow;
-      }
-      if (request != _lifecycleSeq) {
-        // Superseded while reopening: hand nothing to the newer request.
-        await fresh.dispose();
-        return;
-      }
-      _runner = fresh;
-      _indexFilePath = path;
-      _closing = false;
-      status.value = IndexSystemStatus.ready;
-    });
-  }
-
   // -------------------------------------------------------------- commands
 
   /// Runs [action] after every previously queued command, keeping the
@@ -293,14 +256,16 @@ class IndexSystem implements StorageIndex {
     return _enqueueOnQueue(() => runner.send(command)).then<T>((value) => value as T);
   }
 
-  /// Replays verified segments and atomically replaces derived state and
-  /// positions after a successful merge. Writer state and WAL are untouched.
+  /// Full verified-journal replay (ADR-0015): replays verified segments and
+  /// atomically replaces derived state and cached positions. Writer state and
+  /// WAL are untouched. Used for end-to-end replay verification; production
+  /// binds use [rebuildFromState] / [applyTransactions] after the writer's
+  /// cold or warm replay.
   Future<IndexRebuildSummary> rebuildFromJournal({required Map<StreamId, List<VerifiedSegment>> segmentsByStream, Set<String> availableBlobs = const {}}) async {
     _requireBound();
     status.value = IndexSystemStatus.indexing;
     try {
       final summary = await _run<IndexRebuildSummary>(IndexRebuildFromJournalCommand(segmentsByStream: segmentsByStream, availableBlobs: availableBlobs));
-      lastRebuild.value = summary;
       lastError.value = null;
       status.value = IndexSystemStatus.ready;
       // A revision is accepted only when every transaction of the batch
@@ -328,7 +293,6 @@ class IndexSystem implements StorageIndex {
     status.value = IndexSystemStatus.indexing;
     try {
       final summary = await _run<IndexRebuildSummary>(IndexRebuildFromStateCommand(state: state, segments: segments, availableBlobs: availableBlobs));
-      lastRebuild.value = summary;
       lastError.value = null;
       status.value = IndexSystemStatus.ready;
       return summary;
@@ -356,7 +320,6 @@ class IndexSystem implements StorageIndex {
       final summary = await _run<IndexRebuildSummary>(
         IndexApplyTransactionsCommand(state: state, applied: applied, segments: segments, availableBlobs: availableBlobs, positions: positions),
       );
-      lastRebuild.value = summary;
       lastError.value = null;
       status.value = IndexSystemStatus.ready;
       return summary;
@@ -408,10 +371,10 @@ class IndexSystem implements StorageIndex {
 
   /// The computed occurrences of a ref/query block, resolved to their home
   /// blocks. Computed from the index on every call; never written back into
-  /// the tree (§5 invariants 5–8).
+  /// the tree (ADR-0011).
   Future<List<Occurrence>> occurrencesOf(String blockId) => _run(IndexOccurrencesCommand(blockId));
 
-  /// The cached remote verification positions (§10).
+  /// The cached remote verification positions (sync-transactions-v3 §10).
   @override
   Future<List<IndexStreamPosition>> positions() => _run(const IndexPositionsCommand());
 
@@ -434,7 +397,7 @@ class IndexSystem implements StorageIndex {
     }
   }
 
-  /// Replaces the cached remote verification positions (§10): the pipeline
+  /// Replaces the cached remote verification positions (sync-transactions-v3 §10): the pipeline
   /// advanced them during a live sync round and the cache survives restarts,
   /// so stale deliveries can never roll accepted state back.
   @override
@@ -452,6 +415,8 @@ class IndexSystem implements StorageIndex {
     await _lifecycle;
     await _queue;
     await close();
-    await _journalEvents.close();
+    await _syncAreaEvents.close();
+    status.dispose();
+    lastError.dispose();
   }
 }

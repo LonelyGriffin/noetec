@@ -3,18 +3,19 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Stage-6 critical checks (STORAGE_REDESIGN_PLAN.md §14): a REAL journal of
-// signed, verified segments rebuilds the REAL SQLite index end to end —
-// backlinks, full-text search, property queries, calendar, and query/ref
-// occurrences resolve to home blocks; cached remote verification positions
-// restore across rebuilds and reject duplicate deliveries; and deleting
-// `index.sqlite` changes nothing about writer state (own head, durable
-// outbox, unsaved-branch WAL). Runs once with the in-process runner and
-// once through a real spawned worker isolate.
+// Derived-index integration checks (ADR-0015, sync-transactions-v3 §10–§11):
+// a REAL journal of signed, verified segments rebuilds the REAL SQLite index
+// end to end — backlinks, full-text search, property queries, calendar, and
+// query/ref occurrences resolve to home blocks; cached remote verification
+// positions restore across rebuilds and reject duplicate deliveries; and
+// deleting `index.sqlite` changes nothing about writer state (own head,
+// durable outbox, unsaved-branch WAL). Runs once with the in-process runner
+// and once through a real spawned worker isolate.
 
 import 'dart:async';
 import 'dart:io';
 
+import 'package:command_it/command_it.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
@@ -31,6 +32,8 @@ import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
 import 'package:noetec/systems/sync_v3_system/sync_discovery.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../helpers/test_fakes.dart';
+
 const userA = '11111111-2222-3333-4444-555555555555';
 const dev1 = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
 const dev2 = 'bbbbbbbb-bbbb-cccc-dddd-eeeeeeeeeeee';
@@ -43,7 +46,7 @@ final crypto = CryptoServiceImpl();
 final tx1 = SyncTransaction(
   streamId: streamA1,
   seq: 1,
-  hlcKey: '1700000001010-1-a1b2c3d4',
+  hlcKey: '1700000001010-0001-a1b2c3d4',
   parents: const [],
   changes: [
     CreateBlockChange(blockId: 'page-1', type: 'page', parentId: null, orderKey: 'n', props: const {'title': 'Ideas'}),
@@ -73,7 +76,7 @@ final tx1 = SyncTransaction(
 final tx2 = SyncTransaction(
   streamId: streamA2,
   seq: 1,
-  hlcKey: '1700000002010-1-a1b2c3d4',
+  hlcKey: '1700000002010-0001-a1b2c3d4',
   parents: [tx1.txId],
   changes: [
     CreateBlockChange(
@@ -106,7 +109,7 @@ Future<VerifiedSegment> verifySegment(({String publicKeyBase64Url, String privat
   return (result as SegmentReadValid).segment;
 }
 
-/// The shared end-to-end scenario (этап 6 critical checks).
+/// The shared end-to-end scenario.
 Future<void> runEndToEnd({required bool workerIsolate}) async {
   final tempDir = await Directory.systemTemp.createTemp('noetec-index-system-');
   final vaultRoot = p.join(tempDir.path, 'vault');
@@ -345,6 +348,34 @@ void main() {
       expect(index.status.value, IndexSystemStatus.ready);
       expect(await index.search('after rebind'), isEmpty);
       await index.dispose();
+    } finally {
+      await tempDir.delete(recursive: true);
+    }
+  });
+
+  test('dispose cancels vault subscriptions and disposes notifiers', () async {
+    Command.globalExceptionHandler = (_, _) {};
+    final tempDir = await Directory.systemTemp.createTemp('noetec-index-dispose-');
+    try {
+      final vault = createTestVaultSystem();
+      final index = IndexSystem(vaultSystem: vault, runnerFactory: () => InlineIndexRunner());
+      final created = await vault.createVaultCommand.runAsync((parentPath: tempDir.path, vaultName: 'vault'));
+      expect(created, isNotNull);
+      await index.ready;
+      expect(index.isBound, isTrue);
+
+      await index.dispose();
+      expect(index.status.listenerCount, 0);
+      expect(index.lastError.listenerCount, 0);
+      expect(() => index.status.addListener(() {}), throwsFlutterError);
+
+      final reopened = await vault.createVaultCommand.runAsync((parentPath: tempDir.path, vaultName: 'vault-2'));
+      expect(reopened, isNotNull);
+      await index.ready;
+      expect(index.isBound, isFalse, reason: 'vault events after dispose no longer rebind the index');
+
+      await vault.closeVaultCommand.runAsync();
+      vault.dispose();
     } finally {
       await tempDir.delete(recursive: true);
     }

@@ -10,6 +10,7 @@
 // use members owned by the schema — the constructors reject collisions so a
 // programmatically built transaction can never become inconsistent.
 
+import 'package:noetec/entity/sync_tx/order_keys.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 
 /// Thrown when a transaction or change violates the v3 contract.
@@ -344,10 +345,19 @@ final class ResolveStructureChange extends TxChange {
     this.acceptDelete = false,
     Map<String, Object?> extension = const {},
   }) : super(extension: _checkedExtension(extension, const {'kind', 'block', 'base', 'version', 'parent', 'order', 'acceptDelete'}, 'resolveStructure change')) {
-    assert(parentId != null || orderKey != null || acceptDelete, 'a structural resolution must carry a placement or acceptDelete');
-    assert(acceptDelete || orderKey != null, 'a resolved placement requires an orderKey');
     if (blockId.isEmpty) {
       throw ArgumentError.value(blockId, 'blockId', 'must not be empty');
+    }
+    if (acceptDelete) {
+      if (parentId != null || orderKey != null) {
+        throw ArgumentError('a structural resolution confirming deletion must not carry a placement');
+      }
+    } else {
+      final resolvedOrder = orderKey;
+      if (resolvedOrder == null) {
+        throw ArgumentError('a structural resolution must carry either a placement with an orderKey or acceptDelete');
+      }
+      FractionalOrderKeys.validate(resolvedOrder);
     }
   }
 

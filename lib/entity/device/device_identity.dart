@@ -5,11 +5,10 @@
 
 /// The local device record (`.noetec/device.json`).
 ///
-/// A device has a `deviceId` and metadata only (docs/archive/contracts/sync-security-v2.md
-/// §2): devices do not have independent authorization keys, so the serialized
-/// form carries no `public_key` member and [fromJson] rejects any record that
-/// does. A physical device used by several users has a separate device ID for
-/// each user.
+/// A device has a `deviceId` and metadata only (sync-security-v3 §2): devices
+/// do not have independent authorization keys, so the serialized form carries
+/// no `public_key` member and [fromJson] rejects any record that does. A
+/// physical device used by several users has a separate device ID for each user.
 final class DeviceIdentity {
   final String uuid;
   final String name;
@@ -26,12 +25,11 @@ final class DeviceIdentity {
 
   Map<String, dynamic> toJson() => {'uuid': uuid, 'name': name, 'created_at': createdAt.toIso8601String(), 'last_hlc': lastHlc};
 
-  /// Parses a **v2** device record (deviceId and metadata only). A record
-  /// carrying key material (`public_key`) belongs to the retired v1 format,
-  /// which is not accepted (sync-security-v2 preamble: no earlier format).
+  /// Parses a device record (deviceId and metadata only). A record carrying
+  /// key material (`public_key`) is rejected (sync-security-v3 §2).
   factory DeviceIdentity.fromJson(Map<String, dynamic> json) {
     if (json['public_key'] != null) {
-      throw const FormatException('device record carries "public_key"; devices have no independent authorization keys (sync-security-v2 §2)');
+      throw const FormatException('device record carries "public_key"; devices have no independent authorization keys (sync-security-v3 §2)');
     }
     return DeviceIdentity(
       uuid: json['uuid'] as String,

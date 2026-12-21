@@ -7,11 +7,11 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:noetec/service/json_values.dart';
+import 'package:noetec/entity/json_values.dart';
 import 'package:noetec/systems/storage_engine/vault_reader.dart';
 import 'package:path/path.dart' as p;
 
-import '../sync_v3_system/sync_v3_stage4_harness.dart';
+import '../../../helpers/journal_test_vault.dart';
 
 void main() {
   late Directory temp;
@@ -60,7 +60,7 @@ void main() {
     await a.publishActive(streamA1, transactions);
     await b.publishActive(streamA1, transactions);
 
-    Future<VaultReadSnapshot> read(TestVault vault) async {
+    Future<VaultReadSnapshot> read(TestJournalVault vault) async {
       final reader = await VaultReader.open(
         vaultRoot: vault.root.path,
         trust: VaultTrustAnchor(ownerUserId: userA, ownerPublicKey: registries.ownerKeys.publicKeyBase64Url),

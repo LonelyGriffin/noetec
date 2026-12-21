@@ -1,3 +1,7 @@
+// Noetec.
+// Copyright (c) 2026 The Noetec Authors.
+// See the AUTHORS file for the full list of contributors.
+// AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/entity/device/device_identity.dart';
 import 'package:noetec/entity/vault.dart';
@@ -7,15 +11,15 @@ import 'package:noetec/systems/vault/vault_system.dart';
 import '../../helpers/test_fakes.dart';
 
 void main() {
-  group('HlcService —', () {
+  group('HlcServiceImpl —', () {
     late VaultSystem vaultSystem;
     late FakeDeviceService deviceService;
-    late HlcService service;
+    late HlcServiceImpl service;
 
     setUp(() {
       deviceService = FakeDeviceService();
       vaultSystem = createTestVaultSystem(deviceService: deviceService);
-      service = HlcService(vaultSystem, deviceService);
+      service = HlcServiceImpl(vaultSystem, deviceService);
     });
 
     tearDown(() {

@@ -9,9 +9,9 @@
 // demand, and deletion tombstones are permanent.
 
 import 'package:noetec/entity/hlc.dart';
+import 'package:noetec/entity/json_values.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
-import 'package:noetec/service/json_values.dart';
 import 'package:noetec/systems/sync_v3_system/block_schema_registry.dart';
 
 /// A head version and its value. Demoted versions keep only causal metadata.
@@ -105,8 +105,8 @@ final class VersionEquivalence {
 /// Versions of one field or placement. Multiple uncovered heads are a conflict.
 /// Covered values are evicted except for placement, whose historical parent and
 /// order are needed to display common bases and cycles.
-final class ValueMergeState {
-  ValueMergeState({this.evictCoveredValues = true});
+final class FieldMergeState {
+  FieldMergeState({this.evictCoveredValues = true});
 
   /// Head records only: every key is a current head.
   final Map<String, FieldVersionRecord> versions = {};
@@ -114,14 +114,14 @@ final class ValueMergeState {
   /// Causal metadata of covered versions, keyed by canonical version ID.
   final Map<String, HistoricalVersionRecord> historical = {};
 
-  /// `false` for the placement family: covered placement versions keep their
-  /// values (see the class doc).
+  /// `false` for placement: covered placement versions keep their values
+  /// (see the class doc).
   final bool evictCoveredValues;
 
   /// Monotonic stamp bumped by EVERY mutation (including the engine's
   /// direct head-key resets). MergeState's derived placement-edge index
   /// compares the stamps across an adopt, so a content-only apply — which
-  /// never touches the placement family — does not invalidate it. In-memory
+  /// never touches placement — does not invalidate it. In-memory
   /// only, never persisted.
   int mutationVersion = 0;
 
@@ -130,8 +130,8 @@ final class ValueMergeState {
   final VersionEquivalence equivalence = VersionEquivalence();
   final List<String> headKeys = [];
 
-  ValueMergeState clone() {
-    final copy = ValueMergeState(evictCoveredValues: evictCoveredValues)..mutationVersion = mutationVersion;
+  FieldMergeState clone() {
+    final copy = FieldMergeState(evictCoveredValues: evictCoveredValues)..mutationVersion = mutationVersion;
     copy.versions.addAll(versions);
     copy.historical.addAll(historical);
     copy.equivalence._parent.addAll(equivalence._parent);
@@ -311,14 +311,14 @@ final class BlockMergeState {
 
   final String blockId;
   final CreationRecord creation;
-  final ValueMergeState type = ValueMergeState();
-  final ValueMergeState content = ValueMergeState();
-  final Map<String, ValueMergeState> props = {};
+  final FieldMergeState type = FieldMergeState();
+  final FieldMergeState content = FieldMergeState();
+  final Map<String, FieldMergeState> props = {};
 
   /// Placement keeps the values of covered versions: the structural display
   /// fallbacks read a covered version's `parent`/`order` (the common base of
   /// competing heads, the pre-cycle base), and the payloads are tiny.
-  final ValueMergeState placement = ValueMergeState(evictCoveredValues: false);
+  final FieldMergeState placement = FieldMergeState(evictCoveredValues: false);
 
   /// The permanent deletion record; `null` while the block was never deleted.
   TombstoneRecord? tombstone;
@@ -363,12 +363,12 @@ final class BlockMergeState {
 
   bool get isRetired => retired;
 
-  ValueMergeState prop(String key) => props.putIfAbsent(key, ValueMergeState.new);
+  FieldMergeState prop(String key) => props.putIfAbsent(key, FieldMergeState.new);
 
-  /// Field value families only (no placement), in deterministic order:
+  /// Versioned field states only (no placement), in deterministic order:
   /// `type`, `content`, then properties sorted by key, so derivation order
   /// never depends on map insertion order.
-  Iterable<(String, ValueMergeState)> get fieldFamilies sync* {
+  Iterable<(String, FieldMergeState)> get versionedFields sync* {
     yield ('type', type);
     yield ('content', content);
     final keys = props.keys.toList()..sort();
@@ -377,8 +377,8 @@ final class BlockMergeState {
     }
   }
 
-  /// All value families including placement, in deterministic order.
-  Iterable<(String, ValueMergeState)> get families sync* {
+  /// All versioned field states including placement, in deterministic order.
+  Iterable<(String, FieldMergeState)> get allVersionedFields sync* {
     yield ('type', type);
     yield ('content', content);
     final keys = props.keys.toList()..sort();
@@ -444,7 +444,7 @@ final class IdentityConflict {
   /// Every distinct creation state, sorted by canonical JSON.
   final List<Map<String, Object?>> candidates;
 
-  /// Versions retained after the collision, keyed by family field
+  /// Versions retained after the collision, keyed by field
   /// (`type`, `content`, `props.<key>`, `placement`, `@delete`,
   /// `creation`) and version ID; each entry carries the version's `base`
   /// (causal metadata). Values are not duplicated here — the journal is
@@ -550,12 +550,31 @@ final class MergeState {
     }
   }
 
+  /// Adopts a fully hydrated staging state (from [clone]) in one step so a
+  /// failed causal-history resolution never leaves partial blocks or
+  /// transaction summaries in the live state.
+  void adoptHydrated(MergeState hydrated) {
+    blocks
+      ..clear()
+      ..addAll(hydrated.blocks);
+    transactions
+      ..clear()
+      ..addAll(hydrated.transactions);
+    _streamHeads
+      ..clear()
+      ..addAll(hydrated._streamHeads);
+    identityConflicts
+      ..clear()
+      ..addAll(hydrated.identityConflicts);
+    invalidateDerivedCaches();
+  }
+
   /// Cached placement-edge index for the structural derivation (cycle and
   /// conflict detection). Rebuilt lazily, invalidated by [invalidateDerivedCaches]
   /// on every block mutation ([TxWorkspace.adopt] and cache restore) — a
   /// placement/identity/delete change must never be answered from a stale
-  /// index, and `displayedParent`/`displayedPlacement` read the live families
-  /// directly, never this cache.
+  /// index, and `displayedParent`/`displayedPlacement` read the live field
+  /// states directly, never this cache.
   List<({String from, String to, String versionKey})>? _placementEdgesCache;
 
   /// Verification counter (in-memory only): how many times the edge index
@@ -581,7 +600,7 @@ final class MergeState {
     if (ancestorId.streamId == descendantId.streamId) {
       return ancestorId.seq <= descendantId.seq;
     }
-    // Iterative for the same reason as ValueMergeState._isAncestor: deep
+    // Iterative for the same reason as FieldMergeState._isAncestor: deep
     // transaction chains must not overflow the stack, and the visited guard
     // keeps a corrupted parent cycle from hanging the walk.
     final pending = <String>[descendantKey];
@@ -624,9 +643,9 @@ final class MergeState {
       if (block.identityConflicted) {
         continue;
       }
-      for (final (field, family) in block.fieldFamilies) {
-        if (family.headKeys.length > 1) {
-          result.add(FieldConflict(blockId: blockId, field: field, versions: [for (final headKey in family.headKeys) family.versions[headKey]!]));
+      for (final (field, fieldState) in block.versionedFields) {
+        if (fieldState.headKeys.length > 1) {
+          result.add(FieldConflict(blockId: blockId, field: field, versions: [for (final headKey in fieldState.headKeys) fieldState.versions[headKey]!]));
         }
       }
     }
@@ -705,7 +724,7 @@ final class MergeState {
 
   /// The maximal version that is a causal ancestor of every key in [keys]
   /// and is not itself one of them (§7).
-  String? _maximalCommonAncestor(ValueMergeState placement, Iterable<String> keys) {
+  String? _maximalCommonAncestor(FieldMergeState placement, Iterable<String> keys) {
     final keySet = keys.toSet();
     final common = <String>[];
     for (final entry in placement.versions.entries) {
@@ -817,9 +836,9 @@ final class MergeState {
         // with a keep-alive resolution must not silently win or vanish (§7).
         final contested = acknowledgedDeletes.isNotEmpty && unacknowledgedDeletes.isNotEmpty;
 
-        bool isUncovered(ValueMergeState family, String headKey) {
-          if (family.headCoveredBy(headKey, tombstone.base)) return false;
-          final headTx = family.versions[headKey]!.version.transactionId;
+        bool isUncovered(FieldMergeState fieldState, String headKey) {
+          if (fieldState.headCoveredBy(headKey, tombstone.base)) return false;
+          final headTx = fieldState.versions[headKey]!.version.transactionId;
           // Work in the causal future of an acknowledged delete (e.g. the
           // placement a keep-alive resolution wrote) responded to the
           // retirement; it is not competing work a deleter missed.
@@ -832,9 +851,9 @@ final class MergeState {
         }
 
         final uncoveredFields = <String>[];
-        for (final (_, family) in block.fieldFamilies) {
-          for (final headKey in family.headKeys) {
-            if (isUncovered(family, headKey)) {
+        for (final (_, fieldState) in block.versionedFields) {
+          for (final headKey in fieldState.headKeys) {
+            if (isUncovered(fieldState, headKey)) {
               uncoveredFields.add(headKey);
             }
           }
@@ -959,25 +978,25 @@ final class MergeState {
     };
   }
 
-  Map<String, Object?> _familySnapshot(ValueMergeState family, {bool includeCoveredMetadata = true}) => {
-    'heads': [...family.headKeys]..sort(),
+  Map<String, Object?> _fieldStateSnapshot(FieldMergeState fieldState, {bool includeCoveredMetadata = true}) => {
+    'heads': [...fieldState.headKeys]..sort(),
     'versions': {
-      for (final key in (family.versions.keys.toList()..sort()))
+      for (final key in (fieldState.versions.keys.toList()..sort()))
         key: {
-          'value': encodeStoredValue(family.versions[key]!.value),
-          'base': [for (final b in family.versions[key]!.base) b.canonical],
+          'value': encodeStoredValue(fieldState.versions[key]!.value),
+          'base': [for (final b in fieldState.versions[key]!.base) b.canonical],
         },
     },
-    if (includeCoveredMetadata && family.historical.isNotEmpty)
+    if (includeCoveredMetadata && fieldState.historical.isNotEmpty)
       'historical': {
-        for (final key in (family.historical.keys.toList()..sort()))
+        for (final key in (fieldState.historical.keys.toList()..sort()))
           key: {
             'evicted': true,
-            'base': [for (final b in family.historical[key]!.base) b.canonical],
-            'policy': family.historical[key]!.policy.wireName,
+            'base': [for (final b in fieldState.historical[key]!.base) b.canonical],
+            'policy': fieldState.historical[key]!.policy.wireName,
           },
       },
-    'equivalence': family.equivalence.toJson(),
+    'equivalence': fieldState.equivalence.toJson(),
   };
 
   Map<String, Object?> _blockSnapshot(BlockMergeState block, {bool includeCoveredMetadata = true}) {
@@ -986,10 +1005,10 @@ final class MergeState {
       'block': block.blockId,
       'createVersion': block.creation.createVersion.canonical,
       if (!block.identityConflicted) 'creation': block.creation.state,
-      'type': _familySnapshot(block.type, includeCoveredMetadata: includeCoveredMetadata),
-      'content': _familySnapshot(block.content, includeCoveredMetadata: includeCoveredMetadata),
-      'props': {for (final key in (block.props.keys.toList()..sort())) key: _familySnapshot(block.props[key]!, includeCoveredMetadata: includeCoveredMetadata)},
-      'placement': _familySnapshot(block.placement, includeCoveredMetadata: includeCoveredMetadata),
+      'type': _fieldStateSnapshot(block.type, includeCoveredMetadata: includeCoveredMetadata),
+      'content': _fieldStateSnapshot(block.content, includeCoveredMetadata: includeCoveredMetadata),
+      'props': {for (final key in (block.props.keys.toList()..sort())) key: _fieldStateSnapshot(block.props[key]!, includeCoveredMetadata: includeCoveredMetadata)},
+      'placement': _fieldStateSnapshot(block.placement, includeCoveredMetadata: includeCoveredMetadata),
       if (tombstone != null)
         'tombstone': {
           'deleteVersion': tombstone.deleteVersion.canonical,

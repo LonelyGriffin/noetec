@@ -3,9 +3,8 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Deterministic serialization of unsaved-branch WAL entries for the v3 writer
-// state (STORAGE_REDESIGN_PLAN.md §11: "WAL несохранённых веток с исходными
-// версиями базы"). Every payload is canonical JSON (sorted keys, strict number
+// Deterministic serialization of unsaved-branch WAL entries in writer state
+// (ADR-0015). Every payload is canonical JSON (sorted keys, strict number
 // model), so equal branch state always yields equal stored bytes regardless of
 // map iteration order or session history; deletedProps, staged deletes, base
 // field versions, and every created ID round-trip exactly.

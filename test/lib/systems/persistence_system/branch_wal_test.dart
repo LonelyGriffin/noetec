@@ -3,18 +3,17 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Deterministic WAL round-trip of unsaved editing branches through the v3
-// writer state (STORAGE_REDESIGN_PLAN.md §11, §14 "replay(WAL) == live
-// model"): the original save-base versions (BlockSaveBase.fieldBaseVersions),
-// BlockSaveState values with deletedProps, staged per-block deletes, and
-// every created block ID must survive a save → restart → load cycle, and
-// a restored branch must build the same save transaction as the original.
+// Deterministic WAL round-trip of unsaved editing branches through writer
+// state (ADR-0015): original save-base versions (BlockSaveBase.fieldBaseVersions),
+// BlockSaveState values with deletedProps, staged per-block deletes, and every
+// created block ID must survive a save → restart → load cycle, and a restored
+// branch must build the same save transaction as the original.
 
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noetec/entity/json_values.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
-import 'package:noetec/service/json_values.dart';
 import 'package:noetec/systems/persistence_system/v3/branch_wal_codec.dart';
 import 'package:noetec/systems/persistence_system/v3/branch_wal_record.dart';
 import 'package:noetec/systems/persistence_system/v3/writer_state_store.dart';

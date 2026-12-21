@@ -90,9 +90,9 @@ final class TransactionId implements Comparable<TransactionId> {
     if (separator <= 0 || separator + 1 >= canonical.length) {
       throw SyncIdentityException('malformed transaction ID (expected "<streamId>#<seq>"): $canonical');
     }
-    final seq = int.tryParse(canonical.substring(separator + 1));
-    if (seq == null || seq < 1) {
-      throw SyncIdentityException('malformed transaction ID (seq must be a positive integer): $canonical');
+    final seq = parseCanonicalPositiveInt(canonical.substring(separator + 1));
+    if (seq == null) {
+      throw SyncIdentityException('malformed transaction ID (seq must be a canonical positive integer): $canonical');
     }
     return TransactionId(StreamId.parse(canonical.substring(0, separator)), seq);
   }
@@ -121,6 +121,25 @@ final class TransactionId implements Comparable<TransactionId> {
   String toString() => canonical;
 }
 
+/// Canonical unsigned decimal integer without a sign, whitespace, or leading
+/// zeros (zero itself is `0`). Shared by wire identities and HLC keys so
+/// non-canonical spellings such as `+1`, `01`, `0x10`, or `-0` never parse.
+int? parseCanonicalUnsignedInt(String text) {
+  if (text.isEmpty) return null;
+  if (text == '0') return 0;
+  return parseCanonicalPositiveInt(text);
+}
+
+/// Canonical positive decimal integer (`[1-9][0-9]*` within [int] range).
+int? parseCanonicalPositiveInt(String text) {
+  if (text.isEmpty || text.codeUnitAt(0) < 0x31 || text.codeUnitAt(0) > 0x39) return null;
+  for (var i = 1; i < text.length; i++) {
+    final unit = text.codeUnitAt(i);
+    if (unit < 0x30 || unit > 0x39) return null;
+  }
+  return int.tryParse(text);
+}
+
 /// A value version identity: `(transactionId, changeIndex)` where
 /// `changeIndex` is the position of the change inside the transaction's
 /// `changes` array, starting at 0 (§2).
@@ -137,9 +156,9 @@ final class ValueVersionId implements Comparable<ValueVersionId> {
     if (separator <= 0 || separator + 1 >= canonical.length) {
       throw SyncIdentityException('malformed value version ID (expected "<transactionId>/<changeIndex>"): $canonical');
     }
-    final changeIndex = int.tryParse(canonical.substring(separator + 1));
-    if (changeIndex == null || changeIndex < 0) {
-      throw SyncIdentityException('malformed value version ID (changeIndex must be a non-negative integer): $canonical');
+    final changeIndex = parseCanonicalUnsignedInt(canonical.substring(separator + 1));
+    if (changeIndex == null) {
+      throw SyncIdentityException('malformed value version ID (changeIndex must be a canonical non-negative integer): $canonical');
     }
     return ValueVersionId(TransactionId.parse(canonical.substring(0, separator)), changeIndex);
   }

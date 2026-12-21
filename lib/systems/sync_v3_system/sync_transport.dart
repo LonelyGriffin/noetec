@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Transport-independent synchronization channel (docs/contracts/sync-transactions-v3.md
-// §10, STORAGE_REDESIGN_PLAN.md §8): ordinary synchronization exchanges
+// §10): ordinary synchronization exchanges
 // stream heads, transfers missing valid segments, and incrementally merges
 // their transactions. Server and P2P transports use the same logical
 // transactions and seals even if their framing differs, so the pipeline

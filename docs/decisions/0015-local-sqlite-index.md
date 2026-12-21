@@ -61,7 +61,34 @@ stored only here.
 
 Run expensive work outside the UI isolate. Both schemas are versioned, but only
 the derived index may be discarded because of a schema or integrity failure.
-Writer-state schema upgrades and recovery require explicit preservation logic.
+Schema migrations and backward compatibility are not supported in the current
+pre-alpha: only writer-state `schemaVersion` 4 opens, and any other version is
+rejected without modifying the file and follows the explicit new-device
+recovery flow.
+
+### Writer-state schema (`PRAGMA user_version`)
+
+- `meta(key, value)`: `device_id`, `user_id`, `created_at_ms`.
+- `own_stream(id = 1, last_seq, active_segment_id, active_first_seq,
+  active_content_hash, active_covered_bytes)`: durable own stream head.
+- `outbox(seq, tx_bytes, affected_set, stage, updated_at_ms, required_blobs)`:
+  exact transaction bytes, sorted affected block IDs, the recovery stage
+  (`recorded` / `journalPublished` / `mergeApplied`), and a JSON array of
+  `{reference, sourcePath}` entries for required CAS objects. `sourcePath` is a
+  native local path, never a canonical sync path. `required_blobs` is mandatory
+  (`TEXT NOT NULL`) and is `[]` when the transaction requires no blobs; a
+  missing (`NULL`) or malformed value is corrupt writer state
+  (`WriterStateUnusableException`).
+- `active_entries(seq, tx_bytes, affected_set)`: exact bytes of the current
+  active segment for deterministic resealing until rotation.
+- `branches(branch_id, updated_at_ms)` with `branch_base`, `branch_current`,
+  `branch_created`, `branch_deletes`: durable unsaved-branch WAL.
+
+Only `PRAGMA user_version = 4` with the exact v4 table layout opens. Any other
+version — older or newer — is rejected as `WriterStateUnusableException` without
+changing `user_version` or any stored rows; `VaultWriter` routes that failure to
+the explicit recovery flow (a new device ID and a new stream). Local schema
+changes never alter sync v3 wire formats.
 
 The concrete schemas are implementation concerns rather than wire contracts.
 Target responsibilities and rollout are recorded in

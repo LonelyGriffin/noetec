@@ -3,12 +3,12 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// The derived index store against real SQLite (STORAGE_REDESIGN_PLAN.md
-// §11): versioned schema, replaceable content, computed queries
-// (backlinks/FTS-or-LIKE/property/calendar/occurrences), cached remote
+// The derived index store against real SQLite (ADR-0015): versioned schema,
+// replaceable content, computed queries
+// (backlinks/LIKE search/property/calendar/occurrences), cached remote
 // positions, and the discard-on-mismatch rule that makes index deletion
-// safe. FTS5 is used when the bundled SQLite provides it (Windows spike);
-// the LIKE fallback is asserted to work either way.
+// safe. FTS5 is populated when the bundled SQLite provides it, while the
+// case-sensitive LIKE predicate defines the query semantics.
 
 import 'dart:io';
 
@@ -144,7 +144,7 @@ void main() {
 
       // FTS tokenization must not widen results: 'foo bar' never matches
       // 'foo-bar' (case- and punctuation-exact substring everywhere).
-      expect(store.search('foo bar'), isEmpty, reason: 'LIKE reference predicate re-filters FTS candidates');
+      expect(store.search('foo bar'), isEmpty, reason: 'LIKE reference predicate does not widen to FTS token matches');
       expect(store.search('foo-bar').single.blockId, 'hyph-1');
       expect(store.queryBlocks(const BlockQuery(text: 'foo bar')), isEmpty);
       expect(store.queryBlocks(const BlockQuery(text: 'foo-bar')).single.blockId, 'hyph-1');

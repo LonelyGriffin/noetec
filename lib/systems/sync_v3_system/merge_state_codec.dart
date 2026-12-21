@@ -107,7 +107,7 @@ final class MergeStateCodec {
   }
 
   /// The canonical JSON row of the current block state (creation state,
-  /// flags, families with tagged head values, equivalence, tombstone).
+  /// flags, field states with tagged head values, equivalence, tombstone).
   String encodeBlockRow(BlockMergeState block) => _encodeJson(_blockSnapshot(block));
 
   /// The strict inverse of [encodeBlockRow].
@@ -158,10 +158,10 @@ final class MergeStateCodec {
     'identityConflicted': block.identityConflicted,
     'retired': block.retired,
     'families': {
-      'type': _familySnapshot(block.type),
-      'content': _familySnapshot(block.content),
-      'props': {for (final key in (block.props.keys.toList()..sort())) key: _familySnapshot(block.props[key]!)},
-      'placement': _familySnapshot(block.placement),
+      'type': _fieldStateSnapshot(block.type),
+      'content': _fieldStateSnapshot(block.content),
+      'props': {for (final key in (block.props.keys.toList()..sort())) key: _fieldStateSnapshot(block.props[key]!)},
+      'placement': _fieldStateSnapshot(block.placement),
     },
     if (block.tombstone != null)
       'tombstone': {
@@ -170,17 +170,17 @@ final class MergeStateCodec {
       },
   };
 
-  Map<String, Object?> _familySnapshot(ValueMergeState family) => {
-    'heads': [...family.headKeys]..sort(),
+  Map<String, Object?> _fieldStateSnapshot(FieldMergeState fieldState) => {
+    'heads': [...fieldState.headKeys]..sort(),
     'versions': {
-      for (final key in (family.versions.keys.toList()..sort()))
+      for (final key in (fieldState.versions.keys.toList()..sort()))
         key: {
-          'value': _encodeValue(family.versions[key]!.value),
-          'base': [for (final base in family.versions[key]!.base) base.canonical],
-          'policy': family.versions[key]!.policy.wireName,
+          'value': _encodeValue(fieldState.versions[key]!.value),
+          'base': [for (final base in fieldState.versions[key]!.base) base.canonical],
+          'policy': fieldState.versions[key]!.policy.wireName,
         },
     },
-    if (family.equivalence.toJson().isNotEmpty) 'equivalence': family.equivalence.toJson(),
+    if (fieldState.equivalence.toJson().isNotEmpty) 'equivalence': fieldState.equivalence.toJson(),
   };
 
   /// Wraps every stored value in the tagged union (see [presentTag]).
@@ -277,16 +277,16 @@ final class MergeStateCodec {
           ..identityConflicted = json['identityConflicted'] == true
           ..retired = json['retired'] == true;
     final families = _requireMap(json, 'families');
-    _decodeFamilyInto(block.type, _requireMap(families, 'type'));
-    _decodeFamilyInto(block.content, _requireMap(families, 'content'));
+    _decodeFieldStateInto(block.type, _requireMap(families, 'type'));
+    _decodeFieldStateInto(block.content, _requireMap(families, 'content'));
     final props = families['props'];
     if (props is! Map) {
       throw FormatException('merge-state cache block $blockId has no props families');
     }
     for (final entry in props.entries) {
-      _decodeFamilyInto(block.prop(entry.key as String), _asMap(entry.value, 'props family'));
+      _decodeFieldStateInto(block.prop(entry.key as String), _asMap(entry.value, 'props family'));
     }
-    _decodeFamilyInto(block.placement, _requireMap(families, 'placement'));
+    _decodeFieldStateInto(block.placement, _requireMap(families, 'placement'));
     final tombstone = json['tombstone'];
     if (tombstone != null) {
       final tomb = _asMap(tombstone, 'tombstone');
@@ -304,19 +304,19 @@ final class MergeStateCodec {
     return block;
   }
 
-  void _decodeFamilyInto(ValueMergeState family, Map<String, Object?> json) {
+  void _decodeFieldStateInto(FieldMergeState fieldState, Map<String, Object?> json) {
     final heads = json['heads'];
     if (heads is! List) {
       throw const FormatException('merge-state cache family has no heads');
     }
-    family.headKeys.addAll([for (final head in heads) head as String]);
+    fieldState.headKeys.addAll([for (final head in heads) head as String]);
     final versions = json['versions'];
     if (versions is! Map) {
       throw const FormatException('merge-state cache family has no versions');
     }
     for (final entry in versions.entries) {
       final record = _asMap(entry.value, 'version record');
-      family.versions[entry.key as String] = FieldVersionRecord(
+      fieldState.versions[entry.key as String] = FieldVersionRecord(
         version: ValueVersionId.parse(entry.key as String),
         value: _decodeValue(record['value']),
         base: _decodeVersionList(record, 'base'),
@@ -327,7 +327,7 @@ final class MergeStateCodec {
     if (historical is Map) {
       for (final entry in historical.entries) {
         final record = _asMap(entry.value, 'historical record');
-        family.historical[entry.key as String] = HistoricalVersionRecord(
+        fieldState.historical[entry.key as String] = HistoricalVersionRecord(
           version: ValueVersionId.parse(entry.key as String),
           base: _decodeVersionList(record, 'base'),
           policy: FieldMergePolicyWire.parse(_requireString(record, 'policy')),
@@ -343,7 +343,7 @@ final class MergeStateCodec {
           throw const FormatException('merge-state cache equivalence class is not a list');
         }
         for (final member in members) {
-          family.equivalence.union(root, member as String);
+          fieldState.equivalence.union(root, member as String);
         }
       }
     }

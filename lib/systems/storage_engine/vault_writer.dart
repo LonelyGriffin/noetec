@@ -12,11 +12,12 @@
 // bind.
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:logging/logging.dart';
+import 'package:noetec/entity/json_values.dart';
 import 'package:noetec/entity/page/schema/blob_reference.dart';
+import 'package:noetec/entity/page/schema/materialized_page.dart';
 import 'package:noetec/entity/sync_tx/order_keys.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
@@ -26,7 +27,6 @@ import 'package:noetec/service/canonical_json.dart' as canonical;
 import 'package:noetec/service/crypto_service.dart';
 import 'package:noetec/service/device_service.dart';
 import 'package:noetec/service/id_service.dart';
-import 'package:noetec/service/json_values.dart';
 import 'package:noetec/service/trust_store.dart';
 import 'package:noetec/service/user_service.dart';
 import 'package:noetec/systems/index_system/index_models.dart';
@@ -34,9 +34,13 @@ import 'package:noetec/systems/persistence_system/v3/branch_wal_record.dart';
 import 'package:noetec/systems/persistence_system/v3/writer_state_store.dart';
 import 'package:noetec/systems/registry_system/registry_models.dart';
 import 'package:noetec/systems/registry_system/registry_service_port.dart';
-import 'package:noetec/systems/storage_engine/page_source_port.dart';
+import 'package:noetec/systems/storage_engine/materialized_page_catalog.dart';
+import 'package:noetec/systems/storage_engine/materialized_page_source.dart';
+import 'package:noetec/systems/storage_engine/observable_value.dart';
+import 'package:noetec/systems/storage_engine/page_materializer.dart';
 import 'package:noetec/systems/storage_engine/storage_ports.dart';
-import 'package:noetec/systems/storage_engine/storage_value.dart';
+import 'package:noetec/systems/storage_engine/vault_publication_coordinator.dart';
+import 'package:noetec/systems/storage_engine/vault_segment_rotation.dart';
 import 'package:noetec/systems/stream_v3_system/segment_codec.dart';
 import 'package:noetec/systems/stream_v3_system/segment_file_publisher.dart';
 import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
@@ -48,25 +52,25 @@ import 'package:noetec/systems/sync_v3_system/block_schema_registry.dart';
 import 'package:noetec/systems/sync_v3_system/journal_causal_history.dart';
 import 'package:noetec/systems/sync_v3_system/merge_engine.dart';
 import 'package:noetec/systems/sync_v3_system/merge_state.dart';
-import 'package:noetec/systems/sync_v3_system/owner_journal.dart';
+import 'package:noetec/systems/sync_v3_system/outbox_segment_publisher.dart';
 import 'package:noetec/systems/sync_v3_system/save_transaction_builder.dart';
+import 'package:noetec/systems/sync_v3_system/sync_area_watcher.dart';
 import 'package:noetec/systems/sync_v3_system/sync_authorization.dart';
 import 'package:noetec/systems/sync_v3_system/sync_discovery.dart';
 import 'package:noetec/systems/sync_v3_system/sync_pipeline.dart';
 import 'package:noetec/systems/sync_v3_system/sync_rebuild.dart';
 import 'package:noetec/systems/sync_v3_system/sync_transport.dart';
-import 'package:noetec/systems/sync_v3_system/sync_v3_watcher.dart';
 import 'package:path/path.dart' as p;
 
 /// Lifecycle of the bound vault runtime.
-enum SyncV3Status { unbound, initializing, ready, error }
+enum VaultRuntimeStatus { unbound, initializing, ready, error }
 
-/// What changed after one applied round (a local save publication or a remote
-/// sync merge). [affectedPageIds] are the page roots whose materialized content
-/// changed; listeners refresh open CLEAN pages from the engine only when
-/// [remote] is true — a local save's open pages already show the edits.
-final class SyncV3Round {
-  SyncV3Round({required Set<String> affectedPageIds, required this.remote, Set<String> removedPageIds = const {}})
+/// Applied vault changes after a local save publication or a remote sync merge.
+/// [affectedPageIds] are the page roots whose materialized content changed;
+/// listeners refresh open CLEAN pages from the engine only when [remote] is
+/// true — a local save's open pages already show the edits.
+final class VaultChangesEvent {
+  VaultChangesEvent({required Set<String> affectedPageIds, required this.remote, Set<String> removedPageIds = const {}})
     : affectedPageIds = Set.unmodifiable(affectedPageIds),
       removedPageIds = Set.unmodifiable(removedPageIds);
 
@@ -165,16 +169,15 @@ final class _BindRequest {
   bool superseded = false;
 }
 
-/// Local performance policy — segment rotation (plan §8: size/time closing
-/// thresholds are local performance policy, NOT part of the security
-/// contract). Chosen from the stage-8 measurements on Windows: without
-/// rotation every save re-serializes and re-seals the whole growing active
-/// file (~210 ms at a 1 MB segment in the profile harness), so the active
-/// segment is sealed once it reaches [activeSegmentRotationBytes] and a new
-/// active segment continues the same logical stream.
+/// Local performance policy — segment rotation (sync-transactions-v3.md §8;
+/// closing thresholds are local performance policy, not part of the security
+/// contract). Without rotation every save re-serializes and re-seals the whole
+/// growing active file (~210 ms at 1 MB on Windows), so the active segment is
+/// sealed once it reaches [activeSegmentRotationBytes] and a new active
+/// segment continues the same logical stream.
 const int activeSegmentRotationBytes = 1024 * 1024;
 
-class VaultWriter implements StoragePageSource {
+class VaultWriter implements MaterializedPageSource {
   VaultWriter({
     required StorageVaultLifecycle vaultSystem,
     required StorageIndex indexSystem,
@@ -207,6 +210,23 @@ class VaultWriter implements StoragePageSource {
     if (activeSegmentRotationThreshold < 1) {
       throw ArgumentError.value(activeSegmentRotationThreshold, 'activeSegmentRotationThreshold', 'must be a positive number of bytes');
     }
+    _publication = VaultPublicationCoordinator(
+      crypto: _crypto,
+      publisher: () => _segmentPublisher,
+      privateKey: () => _privateKey,
+      ownStreamId: () => _streamId,
+      blobStore: () => _blobStore,
+      mergeAndIndex: _applyAndIndexOwnTransaction,
+    );
+    _rotation = VaultSegmentRotator(
+      crypto: _crypto,
+      publisher: () => _segmentPublisher,
+      syncRoot: () => _syncRoot,
+      ownStreamId: () => _streamId,
+      ownPublicKey: () => _ownPublicKey,
+      privateKey: () => _privateKey,
+      rotationThreshold: _activeSegmentRotationThreshold,
+    );
   }
 
   static Future<VaultWriter> open({
@@ -238,7 +258,7 @@ class VaultWriter implements StoragePageSource {
       segmentFileBytesLoader: segmentFileBytesLoader,
     )..init();
     await writer.ready;
-    if (writer.status.value == SyncV3Status.error) {
+    if (writer.status.value == VaultRuntimeStatus.error) {
       final error = writer.recoveryError.value ?? 'writer failed to open the vault';
       await writer.dispose();
       throw StateError(error);
@@ -263,6 +283,10 @@ class VaultWriter implements StoragePageSource {
   /// the defaults are the measured constants documented above).
   final int _activeSegmentRotationThreshold;
 
+  late final VaultPublicationCoordinator _publication;
+  late final VaultSegmentRotator _rotation;
+  final MaterializedPageCatalog _pages = MaterializedPageCatalog();
+
   /// Test-only override for the vault-creation intent behind the welcome
   /// page: production answers from the VaultSystem's vaultCreated events
   /// (see [_createdVaultId]); tests that bypass the VaultSystem creation
@@ -278,7 +302,7 @@ class VaultWriter implements StoragePageSource {
 
   static final Logger _log = Logger('VaultWriter');
 
-  final SyncV3MergeEngine _engine = SyncV3MergeEngine();
+  final MergeEngine _engine = MergeEngine();
   final SyncTransactionCodec _txCodec = const SyncTransactionCodec();
 
   /// Debounce between a watcher burst and the sync round it triggers.
@@ -317,7 +341,7 @@ class VaultWriter implements StoragePageSource {
 
   Completer<void>? _readyCompleter;
   StreamSubscription<VaultEntity>? _vaultCreatedSub;
-  StreamSubscription<SyncFileEvent>? _journalEventsSub;
+  StreamSubscription<SyncFileEvent>? _syncAreaEventsSub;
   Timer? _syncDebounceTimer;
   bool _roundRunning = false;
 
@@ -375,42 +399,42 @@ class VaultWriter implements StoragePageSource {
 
   // ------------------------------------------------------------ notifiers
 
-  final StorageValue<SyncV3Status> status = StorageValue(SyncV3Status.unbound);
+  final ObservableValue<VaultRuntimeStatus> status = ObservableValue(VaultRuntimeStatus.unbound);
 
   /// Set when writer state is missing/unusable: the message names the
   /// explicit recovery action (a new device identity, never a silent
   /// continue of the old stream).
-  final StorageValue<String?> recoveryError = StorageValue(null);
+  final ObservableValue<String?> recoveryError = ObservableValue(null);
 
   /// Whether [recoveryError] specifically requires a new device identity.
-  final StorageValue<bool> writerStateRecoveryRequired = StorageValue(false);
+  final ObservableValue<bool> writerStateRecoveryRequired = ObservableValue(false);
 
   /// True while crash-interrupted publications are being continued after a
   /// restart. A save is only ever reported complete after this returns to
   /// false and its outbox row is gone.
-  final StorageValue<bool> recoveryPending = StorageValue(false);
+  final ObservableValue<bool> recoveryPending = ObservableValue(false);
 
   /// Cached positions claim history whose bytes are missing locally. While
   /// non-empty, the last complete page state and index are preserved rather
   /// than replaced with incomplete state.
-  final StorageValue<List<String>> historyCoverageGap = StorageValue(const []);
+  final ObservableValue<List<String>> historyCoverageGap = ObservableValue(const []);
 
   /// Failures of the last sync round (never a data mutation).
-  final StorageValue<List<String>> lastFailures = StorageValue(const []);
+  final ObservableValue<List<String>> lastFailures = ObservableValue(const []);
 
   /// Blob references whose objects have not arrived yet: a waiting state
   /// (content-addressed-blobs-v1 §5), re-requested on every round.
-  final StorageValue<List<BlobReference>> waitingBlobs = StorageValue(const []);
+  final ObservableValue<List<BlobReference>> waitingBlobs = ObservableValue(const []);
 
-  final StorageValue<List<FieldConflict>> fieldConflicts = StorageValue(const []);
-  final StorageValue<List<StructuralConflict>> structuralConflicts = StorageValue(const []);
-  final StorageValue<List<IdentityConflict>> identityConflicts = StorageValue(const []);
+  final ObservableValue<List<FieldConflict>> fieldConflicts = ObservableValue(const []);
+  final ObservableValue<List<StructuralConflict>> structuralConflicts = ObservableValue(const []);
+  final ObservableValue<List<IdentityConflict>> identityConflicts = ObservableValue(const []);
 
   /// Bumped whenever the page catalog or materialized content changes.
-  final StorageValue<int> pagesVersion = StorageValue(0);
+  final ObservableValue<int> pagesVersion = ObservableValue(0);
 
-  final StreamController<SyncV3Round> _rounds = StreamController<SyncV3Round>.broadcast();
-  Stream<SyncV3Round> get rounds => _rounds.stream;
+  final StreamController<VaultChangesEvent> _changes = StreamController<VaultChangesEvent>.broadcast();
+  Stream<VaultChangesEvent> get changes => _changes.stream;
 
   // ------------------------------------------------------------------- api
 
@@ -540,13 +564,13 @@ class VaultWriter implements StoragePageSource {
       _vault = vault;
       _vaultRoot = vault.rootPath;
       _syncRoot = p.join(vault.rootPath, '.sync');
-      status.value = SyncV3Status.initializing;
+      status.value = VaultRuntimeStatus.initializing;
       recoveryError.value = null;
       writerStateRecoveryRequired.value = false;
       try {
         await _bindLocked(vault, forceCreateWriterState: forceCreateWriterState, isCurrent: () => _isBindActive(request));
         if (!_isBindActive(request)) throw const _BindSupersededException();
-        status.value = SyncV3Status.ready;
+        status.value = VaultRuntimeStatus.ready;
         // One round right away: picks up anything delivered while we were down.
         unawaited(runSyncRound());
       } on _SyncVaultNotBootstrappedYet {
@@ -572,21 +596,22 @@ class VaultWriter implements StoragePageSource {
         _awaitingBootstrapVaultId = vault.id;
       } on _BindSupersededException {
         await _cleanupFailedBind();
-        if (!_disposed) status.value = SyncV3Status.unbound;
+        if (!_disposed) status.value = VaultRuntimeStatus.unbound;
       } on WriterStateLostException catch (error) {
         await _cleanupFailedBind();
         if (!_isBindActive(request)) return;
         _log.warning('writer state is not usable for vault ${vault.rootPath}: $error');
-        status.value = SyncV3Status.error;
-        writerStateRecoveryRequired.value = true;
-        recoveryError.value =
-            'The local writer state (${WriterStateStore.stateFilePathFor(vault.rootPath)}) is ${error.reason}. '
-            'The old sync stream can never be continued from recreated state. Use "Start a new device identity" to register a new device and begin a new stream from seq 1; your saved history stays intact.';
+        _surfaceWriterStateLost(vault, error.reason);
+      } on WriterStateUnusableException catch (error) {
+        await _cleanupFailedBind();
+        if (!_isBindActive(request)) return;
+        _log.warning('writer state is unusable for vault ${vault.rootPath}: $error');
+        _surfaceWriterStateLost(vault, 'unusable (${error.message})');
       } on Object catch (error, stackTrace) {
         await _cleanupFailedBind();
         if (!_isBindActive(request)) return;
         _log.severe('failed to bind the sync v3 runtime for ${vault.rootPath}', error, stackTrace);
-        status.value = SyncV3Status.error;
+        status.value = VaultRuntimeStatus.error;
         writerStateRecoveryRequired.value = false;
         recoveryError.value = 'Failed to initialize local storage: $error';
       }
@@ -596,6 +621,14 @@ class VaultWriter implements StoragePageSource {
         if (!request.completer.isCompleted) request.completer.complete();
       }
     }
+  }
+
+  void _surfaceWriterStateLost(VaultEntity vault, String reason) {
+    status.value = VaultRuntimeStatus.error;
+    writerStateRecoveryRequired.value = true;
+    recoveryError.value =
+        'The local writer state (${WriterStateStore.stateFilePathFor(vault.rootPath)}) is $reason. '
+        'The old sync stream can never be continued from recreated state. Use "Start a new device identity" to register a new device and begin a new stream from seq 1; your saved history stays intact.';
   }
 
   Future<void> _ensureIndexBound(String vaultRoot) async {
@@ -639,7 +672,7 @@ class VaultWriter implements StoragePageSource {
     _privateKey = await _userService.identityPrivateKeyFor(vault.id, user.userId);
 
     // Startup sweep: only leftover publisher temp artifacts may be removed.
-    await SyncV3Watcher.sweepPublisherTempArtifacts(syncRoot, onError: (path, error) => _log.warning('failed to sweep publisher temp artifact $path', error));
+    await SyncAreaWatcher.sweepPublisherTempArtifacts(syncRoot, onError: (path, error) => _log.warning('failed to sweep publisher temp artifact $path', error));
 
     // Writer state: open, create for a genuinely fresh vault (or the explicit
     // recovery), or stop with an explicit recovery surface. NEVER silently
@@ -680,7 +713,7 @@ class VaultWriter implements StoragePageSource {
     // Complete an interrupted rotation before the local journal load: a
     // sealed twin left by a crash between sealing and writer-state advance
     // would otherwise look like overlapping active/sealed history.
-    await _sweepOwnSealedTwin(store);
+    await _rotation.sweepInterruptedRotation(store);
     ensureCurrent();
 
     _causalHistory = JournalCausalHistory(
@@ -757,17 +790,28 @@ class VaultWriter implements StoragePageSource {
     // Continue crash-interrupted publications from their exact durable stage.
     final pending = store.pendingPublications();
     recoveryPending.value = pending.isNotEmpty;
-    for (final publication in pending) {
-      ensureCurrent();
-      await _continuePublication(store, publication);
+    try {
+      for (final publication in pending) {
+        ensureCurrent();
+        await _publication.continuePublication(store, publication);
+      }
+      recoveryPending.value = false;
+    } on Object {
+      var hasPending = pending.isNotEmpty;
+      try {
+        hasPending = store.pendingPublications().isNotEmpty;
+      } on Object {
+        // Keep the conservative pending flag if the store cannot be queried.
+      }
+      recoveryPending.value = hasPending;
+      rethrow;
     }
-    recoveryPending.value = false;
 
     // Seal an overgrown active segment from a previous run before the
     // derived-state rebuild (the sealed file joins the local journal load
     // for peers at the next delivery).
     ensureCurrent();
-    await _rotateActiveSegmentIfNeeded(store);
+    await _rotation.rotateIfNeeded(store);
     ensureCurrent();
 
     // Pages are materialized from merge-state. The cold path also rebuilds
@@ -785,14 +829,14 @@ class VaultWriter implements StoragePageSource {
     // Only the device that created the vault writes a welcome page. The
     // explicit creation intent prevents joined or recovered devices from
     // duplicating the page already present in the journal.
-    if (freshWriterState && _isVaultCreation(vault.id) && ProjectionRebuilder().pageRoots(_state).isEmpty) {
+    if (freshWriterState && _isVaultCreation(vault.id) && PageMaterializer().pageRootIds(_state).isEmpty) {
       ensureCurrent();
       _createdVaultId = null;
       await _createWelcomePage(ensureCurrent);
     }
 
     ensureCurrent();
-    _journalEventsSub = _index.journalEvents.listen(_onJournalEvent);
+    _syncAreaEventsSub = _index.syncAreaEvents.listen(_onSyncAreaEvent);
   }
 
   bool _disposed = false;
@@ -809,7 +853,7 @@ class VaultWriter implements StoragePageSource {
       _vault = null;
       _resetPartialDerivedState();
       if (!_disposed) {
-        status.value = SyncV3Status.unbound;
+        status.value = VaultRuntimeStatus.unbound;
         recoveryError.value = null;
         writerStateRecoveryRequired.value = false;
         recoveryPending.value = false;
@@ -874,8 +918,8 @@ class VaultWriter implements StoragePageSource {
     await _deferredBootstrapSub?.cancel();
     _deferredBootstrapSub = null;
     _awaitingBootstrapVaultId = null;
-    await _journalEventsSub?.cancel();
-    _journalEventsSub = null;
+    await _syncAreaEventsSub?.cancel();
+    _syncAreaEventsSub = null;
     await _mutationQueue;
   }
 
@@ -1038,7 +1082,7 @@ class VaultWriter implements StoragePageSource {
             // republish (never patch in place).
             _log.warning('own active segment $path failed verification ($rejection); republishing from the durable outbox');
             try {
-              final republished = await OwnerJournalWriter(
+              final republished = await OutboxSegmentPublisher(
                 store: store,
                 crypto: _crypto,
                 privateKeyBase64Url: _privateKey!,
@@ -1262,53 +1306,20 @@ class VaultWriter implements StoragePageSource {
     }
   }
 
-  /// Continues journal → merge/index → complete. Every stage is idempotent.
-  Future<void> _continuePublication(WriterStateStore store, PendingPublication pending) async {
-    final tx = _txCodec.decode(pending.txBytes);
-    if (pending.stage.index < PublicationStage.journalPublished.index) {
-      final republished = await OwnerJournalWriter(
-        store: store,
-        crypto: _crypto,
-        privateKeyBase64Url: _privateKey!,
-        streamId: _streamId!,
-      ).resealAndPublish(publisher: _segmentPublisher);
-      store.markJournalPublished(pending.seq, headContentHash: republished.contentHash, coveredBytes: republished.coveredBytes);
+  Future<void> _applyAndIndexOwnTransaction(WriterStateStore store, SyncTransaction tx) async {
+    final result = await _applyWithHistory(tx);
+    switch (result.status) {
+      case ApplyStatus.applied:
+      case ApplyStatus.alreadyApplied:
+        break;
+      case ApplyStatus.pending:
+      case ApplyStatus.unsupported:
+      case ApplyStatus.rejected:
+        throw SaveStageException('mergeApplied', '${result.status.name}: ${result.reason ?? 'unknown'} (own transaction ${tx.txId.canonical})');
     }
-    if (pending.stage.index < PublicationStage.mergeApplied.index) {
-      final result = await _applyWithHistory(tx);
-      switch (result.status) {
-        case ApplyStatus.applied:
-        case ApplyStatus.alreadyApplied:
-          break;
-        case ApplyStatus.pending:
-        case ApplyStatus.unsupported:
-        case ApplyStatus.rejected:
-          throw SaveStageException('mergeApplied', '${result.status.name}: ${result.reason ?? 'unknown'} (own transaction ${tx.txId.canonical})');
-      }
-      _advanceOwnTracker(store);
-      await _index.applyTransactions(state: _state, applied: [tx], positions: _trackerPositionRows());
-      store.markMergeApplied(pending.seq);
-    }
-    store.markComplete(pending.seq);
+    _advanceOwnTracker(store);
+    await _index.applyTransactions(state: _state, applied: [tx], positions: _trackerPositionRows());
   }
-
-  Set<String> _affectedPages(SyncTransaction tx, Set<String> preMergeOwningPages) {
-    final pages = <String>{...preMergeOwningPages};
-    for (final change in tx.changes) {
-      if (_isPageBlock(change.blockId)) pages.add(change.blockId);
-      final pageId = owningPageId(_state, change.blockId);
-      if (pageId != null) pages.add(pageId);
-    }
-    return pages;
-  }
-
-  bool _isPageBlock(String blockId) {
-    final block = _state.blocks[blockId];
-    if (block == null || block.type.headKeys.length != 1) return false;
-    return block.type.versions[block.type.headKeys.single]?.value == 'page';
-  }
-
-  Set<String> _retiredPageIds() => _state.blocks.keys.where((id) => _isPageBlock(id) && _state.blocks[id]!.retired).toSet();
 
   // ------------------------------------------------------------ save (§12)
 
@@ -1334,25 +1345,16 @@ class VaultWriter implements StoragePageSource {
   MergeState get _readableState => _coverageGaps.isNotEmpty ? _preservedState ?? _state : _state;
 
   @override
-  List<RebuiltPage> listPages() {
-    final state = _readableState;
-    final rebuilder = ProjectionRebuilder();
-    return [for (final root in rebuilder.pageRoots(state)) rebuilder.rebuildPage(state, root)!];
-  }
+  List<MaterializedPage> listPages() => _pages.listPages(_readableState);
 
   @override
-  RebuiltPage? readPage(String pageId) {
-    final state = _readableState;
-    final block = state.blocks[pageId];
-    if (block == null || block.retired || block.identityConflicted || !_isPageBlock(pageId)) return null;
-    return ProjectionRebuilder().rebuildPage(state, pageId);
-  }
+  MaterializedPage? readPage(String pageId) => _pages.readPage(_readableState, pageId);
 
   /// Publishes validated changes through the durable stage chain. A failure
   /// after journal publication remains recovery-pending, never a clean save.
   /// [txId], when supplied, must equal the next own transaction identity.
   /// Saves and rounds are serialized; guards run when the save starts.
-  bool get _canAcceptPublicSave => !_disposed && !_unbinding && status.value == SyncV3Status.ready;
+  bool get _canAcceptPublicSave => !_disposed && !_unbinding && status.value == VaultRuntimeStatus.ready;
 
   Future<SavePublication> publishSave({required List<TxChange> changes, required List<String> affectedBlockIds, List<RequiredBlob> requiredBlobs = const [], TransactionId? txId}) {
     if (!_canAcceptPublicSave) {
@@ -1436,202 +1438,49 @@ class VaultWriter implements StoragePageSource {
     final tx = SyncTransaction(streamId: streamId, seq: txKey.seq, hlcKey: _hlc.now().toKey(), parents: parents, changes: changes);
     final exactBytes = _txCodec.encode(tx);
 
-    // §12 step 1: durable outbox record + own head advance, one SQL
-    // transaction. An identical retry returns the existing record.
-    store.beginPublication(transaction: tx, exactBytes: exactBytes, affectedBlockIds: affectedBlockIds);
+    // Malformed inline blob references refuse the save BEFORE any durable
+    // write, so a rejected save can never leave a poisoned outbox row.
+    final requiredRefs = BlobPublicationCoordinator.requiredOf(tx);
+
+    // §12 step 1: durable outbox record (exact bytes + blob sources) + own
+    // head advance, one SQL transaction. An identical retry returns the
+    // existing record.
+    store.beginPublication(transaction: tx, exactBytes: exactBytes, affectedBlockIds: affectedBlockIds, requiredBlobs: requiredBlobs);
     try {
-      // §12 step 2: required CAS objects BEFORE the journal entry. A
-      // referencing transaction may never outrun its objects.
-      final refs = BlobPublicationCoordinator.requiredOf(tx);
-      final byIdentity = {for (final blob in requiredBlobs) blob.identityKey: blob};
-      final toPublish = <RequiredBlob>[];
-      final unpublished = <RequiredBlob>[];
-      for (final ref in refs) {
-        if (await _blobStore!.hasObject(ref.hash)) continue;
-        final required = byIdentity[ref.identityKey];
-        if (required == null) {
-          unpublished.add(RequiredBlob(reference: ref, sourcePath: ''));
-        } else {
-          toPublish.add(required);
-        }
-      }
-      await BlobPublicationCoordinator(store: _blobStore!).publishRequired(toPublish);
-      if (unpublished.isNotEmpty) {
-        throw BlobPublicationException(unpublished);
-      }
+      await _publication.ensureRequiredBlobsPublished(tx, const [], liveBlobs: requiredBlobs, requiredRefs: requiredRefs);
+      await _publication.appendAndPublish(store, tx);
 
-      // §12 step 3: journal append + seal, atomically published.
-      final journal = OwnerJournalWriter(store: store, crypto: _crypto, privateKeyBase64Url: privateKey, streamId: streamId);
-      final published = await journal.appendAndPublish(tx, publisher: _segmentPublisher);
-      store.markJournalPublished(tx.seq, headContentHash: published.contentHash, coveredBytes: published.coveredBytes);
-      await _writeStateHint(store, streamId, published.fileHash);
+      // Captured before the merge: a cross-page move leaves no link to the
+      // source page once placement has advanced.
+      final preMergeOwningPages = _pages.preMergeOwningPages(_state, tx);
 
-      // Owning pages BEFORE the merge: a cross-page move must refresh the page
-      // the block LEFT as well as the destination — after the merge the state
-      // no longer names the source page. Captured here because the whole chain
-      // is serialized on the mutation queue.
-      final preMergeOwningPages = <String>{};
-      for (final change in tx.changes) {
-        if (!_state.blocks.containsKey(change.blockId)) continue;
-        final pageId = owningPageId(_state, change.blockId);
-        if (pageId != null) preMergeOwningPages.add(pageId);
-      }
-
-      // Merge and update affected index/cache rows before advancing the
-      // recovery stage.
-      final applyResult = await _applyWithHistory(tx);
-      switch (applyResult.status) {
-        case ApplyStatus.applied:
-        case ApplyStatus.alreadyApplied:
-          break;
-        case ApplyStatus.pending:
-        case ApplyStatus.unsupported:
-        case ApplyStatus.rejected:
-          throw SaveStageException('mergeApplied', '${applyResult.status.name}: ${applyResult.reason ?? 'unknown'}');
-      }
-      _advanceOwnTracker(store);
-      await _index.applyTransactions(state: _state, applied: [tx], positions: _trackerPositionRows());
+      await _publication.mergeAndIndex(store, tx);
       store.markMergeApplied(tx.seq);
 
-      final pages = _affectedPages(tx, preMergeOwningPages);
+      final pages = _pages.affectedPages(_state, tx, preMergeOwningPages);
       store.markComplete(tx.seq);
       recoveryPending.value = false;
 
-      // Derived state follows the authority (index/cache already updated
-      // above in the merge/index stage).
       _refreshConflictNotifiers();
       pagesVersion.value++;
-      final removedPages = {
-        for (final id in pages)
-          if (_state.blocks[id]?.retired ?? false) id,
-      };
-      _rounds.add(SyncV3Round(affectedPageIds: pages.difference(removedPages), removedPageIds: removedPages, remote: false));
+      final removedPages = _pages.removedPages(_state, pages);
+      _changes.add(VaultChangesEvent(affectedPageIds: pages.difference(removedPages), removedPageIds: removedPages, remote: false));
 
-      // Local performance policy: seal an overgrown active segment AFTER the
-      // save is fully completed, so recovery never republishes into a new
+      // Rotate only after completion so recovery never republishes into a new
       // segment context.
-      await _rotateActiveSegmentIfNeeded(store);
+      await _rotation.rotateIfNeeded(store);
 
       return SavePublication._(transaction: tx, affectedPageIds: pages.difference(removedPages), removedPageIds: removedPages, recoveryContinued: false);
     } on Object {
-      // The durable outbox record stays: the next bind continues the exact
-      // stage chain. The save is recovery pending, not lost and not clean.
-      recoveryPending.value = store.pendingPublications().isNotEmpty;
+      var hasPending = true;
+      try {
+        hasPending = store.pendingPublications().isNotEmpty;
+      } on Object {
+        // Keep the conservative pending flag if the store cannot be queried.
+      }
+      recoveryPending.value = hasPending;
       rethrow;
     }
-  }
-
-  Future<void> _writeStateHint(WriterStateStore store, StreamId streamId, String headHash) async {
-    // state.json is a mutable discovery hint (sync-transactions-v3 §8): pure
-    // optimization, never proof; readers never parse it back.
-    try {
-      final dir = Directory(p.join(_syncRoot!, syncStreamsDirName, streamId.canonical));
-      await dir.create(recursive: true);
-      final head = store.ownHead;
-      final hint = <String, Object?>{'stream': streamId.canonical, 'lastSeq': head.lastSeq, 'headHash': headHash, 'headFile': activeSegmentFileName(head.activeSegmentId)};
-      final file = File(p.join(dir.path, stateJsonFileName));
-      await file.writeAsString(jsonEncode(hint), flush: true);
-    } on Object catch (error) {
-      // A missing hint only costs discovery speed.
-      _log.fine('failed to write state.json hint: $error');
-    }
-  }
-
-  // -------------------------------------------- segment rotation (plan §8)
-
-  /// The next segment id in the `seg-NNNN` sequence of the local writer
-  /// state.
-  String _nextSegmentId(String segmentId) {
-    final match = RegExp(r'^seg-(\d+)$').firstMatch(segmentId);
-    if (match == null) {
-      throw StateError('active segment id "$segmentId" is not a seg-NNNN id; cannot derive the next segment id');
-    }
-    final next = int.parse(match.group(1)!) + 1;
-    return 'seg-${next.toString().padLeft(4, '0')}';
-  }
-
-  /// Completes an interrupted rotation when active and sealed twins contain
-  /// the same verified bytes. Different or invalid bytes are left to the
-  /// ordinary fork protection.
-  Future<void> _sweepOwnSealedTwin(WriterStateStore store) async {
-    final head = store.ownHead;
-    if (head.lastSeq == 0) return;
-    final streamDir = Directory(p.join(_syncRoot!, syncStreamsDirName, _streamId!.canonical));
-    if (!await streamDir.exists()) return;
-    final sealedFile = File(p.join(streamDir.path, sealedSegmentFileName(head.activeSegmentId)));
-    final activeFile = File(p.join(streamDir.path, activeSegmentFileName(head.activeSegmentId)));
-    if (!await sealedFile.exists() || !await activeFile.exists()) return;
-    const codec = SegmentCodec();
-    final sealedRead = await codec.readAndVerify(
-      await sealedFile.readAsBytes(),
-      SegmentReadRequest(streamId: _streamId!, segmentId: head.activeSegmentId, publicKeyBase64Url: _ownPublicKey!, sealedFile: true),
-      _crypto,
-    );
-    final activeRead = await codec.readAndVerify(
-      await activeFile.readAsBytes(),
-      SegmentReadRequest(streamId: _streamId!, segmentId: head.activeSegmentId, publicKeyBase64Url: _ownPublicKey!, sealedFile: false),
-      _crypto,
-    );
-    if (sealedRead is! SegmentReadValid || activeRead is! SegmentReadValid) {
-      _log.warning('sealed/active twin of ${head.activeSegmentId} failed verification; leaving both files for the ordinary protections');
-      return;
-    }
-    final sealed = sealedRead.segment;
-    final active = activeRead.segment;
-    final identical =
-        sealed.contentHash == active.contentHash && sealed.firstSeq == active.firstSeq && sealed.lastSeq == active.lastSeq && sealed.coveredBytes == active.coveredBytes;
-    if (!identical) {
-      _log.warning('sealed/active twin of ${head.activeSegmentId} carries DIFFERENT content; leaving both files — the fork/gap protections decide');
-      return;
-    }
-    try {
-      await activeFile.delete();
-      _log.info('removed the superseded active twin of rotated segment ${head.activeSegmentId}');
-    } on Object catch (error) {
-      _log.warning('failed to remove the superseded active twin ${activeFile.path}', error);
-      return;
-    }
-    if (store.ownHead.activeSegmentId == head.activeSegmentId) {
-      // The rotation crashed before writer state advanced: complete it now.
-      store.updateActiveSegment(segmentId: _nextSegmentId(head.activeSegmentId), firstSeq: head.lastSeq + 1);
-      _log.info('completed the interrupted rotation of ${head.activeSegmentId} at bind');
-    }
-  }
-
-  /// Publishes the active bytes as sealed without re-signing, removes the
-  /// active twin and advances writer state. Rotation is forbidden while a
-  /// publication has not reached the journal.
-  Future<SegmentPublication?> _sealActiveSegment(WriterStateStore store) async {
-    final head = store.ownHead;
-    if (head.lastSeq == 0) return null;
-    final streamId = _streamId!;
-    final journal = OwnerJournalWriter(store: store, crypto: _crypto, privateKeyBase64Url: _privateKey!, streamId: streamId);
-    final sealed = await journal.finalizeAndPublish(publisher: _segmentPublisher);
-    final activePath = activeSegmentPath(_syncRoot!, streamId, head.activeSegmentId);
-    try {
-      final activeFile = File(activePath);
-      if (await activeFile.exists()) {
-        await activeFile.delete();
-      }
-    } on Object catch (error) {
-      // The sealed copy is authoritative; a lingering twin is swept at the
-      // next bind (and read-side duplicate handling tolerates it), but peers
-      // would see an active conflict, so this is reported loudly.
-      _log.severe('sealed segment ${head.activeSegmentId} but failed to remove the superseded active copy $activePath', error);
-    }
-    final nextId = _nextSegmentId(head.activeSegmentId);
-    store.updateActiveSegment(segmentId: nextId, firstSeq: head.lastSeq + 1);
-    _log.info('sealed active segment ${head.activeSegmentId} -> new active $nextId (through seq ${head.lastSeq} at ${sealed.coveredBytes} covered bytes)');
-    return sealed;
-  }
-
-  /// Size-policy rotation: seal the active segment once it reaches the local
-  /// threshold so a save never re-signs an unbounded file (the measured
-  /// quadratic cost of an ever-growing active segment).
-  Future<void> _rotateActiveSegmentIfNeeded(WriterStateStore store) async {
-    final head = store.ownHead;
-    if (head.lastSeq == 0 || head.activeCoveredBytes < _activeSegmentRotationThreshold) return;
-    await _sealActiveSegment(store);
   }
 
   // ------------------------------------------------------- welcome / pages
@@ -1698,16 +1547,7 @@ class VaultWriter implements StoragePageSource {
     return pageId;
   }
 
-  String _nextRootOrderKey() {
-    // Fresh pages append after every existing page root.
-    final rebuilder = ProjectionRebuilder();
-    final orders = <String>[];
-    for (final root in rebuilder.pageRoots(_state)) {
-      orders.add(_state.displayedPlacement(root)?.order ?? FractionalOrderKeys.first());
-    }
-    orders.sort(FractionalOrderKeys.compare);
-    return FractionalOrderKeys.between(orders.isEmpty ? null : orders.last, null);
-  }
+  String _nextRootOrderKey() => _pages.nextRootOrderKey(_state);
 
   // ------------------------------------------------------------- conflicts
 
@@ -1761,8 +1601,8 @@ class VaultWriter implements StoragePageSource {
 
   // ------------------------------------------------------------ sync rounds
 
-  void _onJournalEvent(SyncFileEvent event) {
-    // Any journal-area event may mean new remote bytes; the round itself
+  void _onSyncAreaEvent(SyncFileEvent event) {
+    // Any sync-area event may mean new remote bytes; the round itself
     // decides (positions + verification) what actually applies. Redeliveries
     // of accepted content never even reach here (the watcher suppresses
     // them), and a round with nothing new is cheap. Events under the OWN
@@ -1787,7 +1627,7 @@ class VaultWriter implements StoragePageSource {
   /// and open clean pages. Rounds are serialized with saves; requests during
   /// a round return null and coalesce into one follow-up.
   Future<SyncRoundResult?> runSyncRound() async {
-    if (_disposed || _unbinding || status.value != SyncV3Status.ready || _pipeline == null) return null;
+    if (_disposed || _unbinding || status.value != VaultRuntimeStatus.ready || _pipeline == null) return null;
     if (_roundRunning) {
       _roundFollowUp = true;
       return null;
@@ -1805,7 +1645,7 @@ class VaultWriter implements StoragePageSource {
           rethrow;
         }
         if (_disposed || _bindGeneration != generation) return null;
-      } while (_roundFollowUp && !_disposed && _bindGeneration == generation && status.value == SyncV3Status.ready && _pipeline != null);
+      } while (_roundFollowUp && !_disposed && _bindGeneration == generation && status.value == VaultRuntimeStatus.ready && _pipeline != null);
       return result;
     } finally {
       _roundRunning = false;
@@ -1844,7 +1684,7 @@ class VaultWriter implements StoragePageSource {
         }
       }
 
-      final result = await _pipeline!.syncOnce(_state, _tracker);
+      final result = await _pipeline!.runRound(_state, _tracker);
       if (_disposed) return null;
       lastFailures.value = [for (final failure in result.failures) failure.toString()];
       waitingBlobs.value = result.blobs.pending;
@@ -1867,8 +1707,19 @@ class VaultWriter implements StoragePageSource {
         // read stale conflict lists while the derived work below is still
         // running.
         _refreshConflictNotifiers();
-        final removed = _retiredPageIds();
-        final affected = listPages().map((page) => page.pageId).toSet();
+        // Ordinary rounds touch only the pages named by the applied changes
+        // (including pre-move owning pages); a gap-healing rebuild may have
+        // filled arbitrary missing history and still refreshes every live
+        // page while reporting every retired page root in removedPageIds.
+        final Set<String> affected;
+        final Set<String> removed;
+        if (gapFilled) {
+          affected = listPages().map((page) => page.pageId).toSet();
+          removed = _pages.retiredPageIds(_state);
+        } else {
+          affected = _pages.affectedPagesForApplied(_state, result.applied);
+          removed = _pages.removedPages(_state, affected);
+        }
         pagesVersion.value++;
         if (gapFilled) {
           await _index.rebuildFromState(_state);
@@ -1876,7 +1727,7 @@ class VaultWriter implements StoragePageSource {
         } else {
           await _index.applyTransactions(state: _state, applied: result.applied, positions: _trackerPositionRows());
         }
-        _rounds.add(SyncV3Round(affectedPageIds: affected, removedPageIds: removed, remote: true));
+        _changes.add(VaultChangesEvent(affectedPageIds: affected.difference(removed), removedPageIds: removed, remote: true));
       } else {
         // Failures and conflicts still surface even when nothing new merged.
         if (result.failures.isNotEmpty || result.blobs.defects.isNotEmpty) {
@@ -2062,7 +1913,7 @@ class VaultWriter implements StoragePageSource {
       // force-create flag is scoped to this single internal bind call.
       await _bindSerialized(request, forceCreateWriterState: true);
       if (!_isBindActive(request)) return;
-      if (status.value != SyncV3Status.ready || _store == null) {
+      if (status.value != VaultRuntimeStatus.ready || _store == null) {
         throw StateError('recovery rebind failed: ${recoveryError.value ?? status.value.name}');
       }
       _log.info('recovered from lost writer state with a new device identity ${newDevice.uuid}');
@@ -2074,11 +1925,11 @@ class VaultWriter implements StoragePageSource {
           _vault = vault;
           _vaultRoot = vaultRoot;
           _syncRoot = p.join(vaultRoot, '.sync');
-          status.value = SyncV3Status.error;
+          status.value = VaultRuntimeStatus.error;
           recoveryError.value = 'Recovery failed: $error';
           writerStateRecoveryRequired.value = priorRecoveryRequired;
-        } else if (status.value != SyncV3Status.error) {
-          status.value = SyncV3Status.error;
+        } else if (status.value != VaultRuntimeStatus.error) {
+          status.value = VaultRuntimeStatus.error;
           writerStateRecoveryRequired.value = false;
           recoveryError.value = 'Recovery failed: $error';
         }
@@ -2144,7 +1995,7 @@ class VaultWriter implements StoragePageSource {
     _vaultCreatedSignalSub = null;
     _vaultSystem.removeVaultListener(_onCurrentVaultChanged);
     await _unbindSerialized();
-    await _rounds.close();
+    await _changes.close();
     status.dispose();
     recoveryError.dispose();
     writerStateRecoveryRequired.dispose();
@@ -2157,28 +2008,4 @@ class VaultWriter implements StoragePageSource {
     identityConflicts.dispose();
     pagesVersion.dispose();
   }
-}
-
-String? owningPageId(MergeState state, String blockId) {
-  var current = blockId;
-  final guard = <String>{};
-  while (guard.add(current)) {
-    final block = state.blocks[current];
-    if (block == null) return null;
-    String? parent = state.displayedParent(current);
-    if (parent == null && block.retired && !block.identityConflicted) {
-      final placement = block.placement;
-      if (placement.headKeys.isNotEmpty) {
-        final value = placement.versions[placement.headKeys.first]?.value;
-        if (value is Map<String, Object?>) parent = value['parent'] as String?;
-      }
-    }
-    if (parent == null) {
-      final type = block.type;
-      final value = type.headKeys.length == 1 ? type.versions[type.headKeys.first]?.value : null;
-      return value == 'page' ? current : null;
-    }
-    current = parent;
-  }
-  return null;
 }

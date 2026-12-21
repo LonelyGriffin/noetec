@@ -3,22 +3,18 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Strict segment reader and verifier (docs/contracts/sync-transactions-v3.md
-// §8–§9, STORAGE_REDESIGN_PLAN.md §8). A segment file is UTF-8 JSONL with LF
-// endings: one transaction object per line, exactly one minimal seal object
-// as the final line, no blank lines, no records after the seal. The seal
-// signature is computed over `UTF8("noetec.segment.v3\0") || exact covered
-// prefix bytes` — never a re-encoding of parsed objects — so user content is
-// authenticated byte-for-byte and never normalized. The codec is ONLY a
-// strict parser plus signature verification: stream continuation, growth,
-// twins, stale/gap/fork classification all live in the single
+// Strict segment parser and signature verifier (docs/contracts/sync-transactions-v3.md
+// §8–§9). A segment file is UTF-8 JSONL with LF endings: one transaction object
+// per line, exactly one minimal seal object as the final line, no blank lines,
+// no records after the seal. The seal signature covers
+// `UTF8("noetec.segment.v3\0") || exact covered prefix bytes` — never a
+// re-encoding of parsed objects or a Unicode-normalized form. Stream
+// continuation and growth/twin/stale/gap/fork classification live solely in
 // VerifiedStreamReader (verified_stream_reader.dart).
 //
-// Reader failure model (§9.2, plan §8): an invalid ACTIVE segment is not
-// applied and never rolls back previously verified local state; an invalid
-// SEALED segment is rejected. The reader never repairs, truncates, or
-// deletes the source — it reports a typed rejection with reason and returns
-// the caller's durable state untouched.
+// Failure model (§9.2): an invalid active segment is not applied and never
+// rolls back previously verified local state; an invalid sealed segment is
+// rejected. The reader never repairs, truncates, or deletes the source.
 
 import 'dart:convert';
 

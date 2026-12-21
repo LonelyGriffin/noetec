@@ -3,8 +3,6 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -72,47 +70,8 @@ class FileSystemServiceImpl implements IFileSystemService {
     final oldDir = Directory(oldPath);
     if (await oldDir.exists()) {
       await oldDir.rename(newPath);
+      return;
     }
-  }
-
-  @override
-  Stream<FileEntry> watchDirectory(String path, {Duration pollInterval = const Duration(seconds: 5)}) {
-    late StreamController<FileEntry> controller;
-    Timer? timer;
-    final lastModified = <String, DateTime>{};
-
-    Future<void> poll() async {
-      final dir = Directory(path);
-      if (!await dir.exists()) return;
-      await for (final entity in dir.list(recursive: true)) {
-        final stat = await entity.stat();
-        final entryPath = entity.path;
-        final prev = lastModified[entryPath];
-        if (prev == null || stat.modified.isAfter(prev)) {
-          lastModified[entryPath] = stat.modified;
-          if (prev != null) {
-            controller.add(FileEntry(name: p.basename(entryPath), path: entryPath, isDirectory: entity is Directory, lastModified: stat.modified));
-          }
-        }
-      }
-    }
-
-    controller = StreamController<FileEntry>(
-      onListen: () {
-        poll();
-        timer = Timer.periodic(pollInterval, (_) => poll());
-      },
-      onCancel: () {
-        timer?.cancel();
-      },
-    );
-
-    return controller.stream;
-  }
-
-  @override
-  Future<void> appendToFile(String path, String content) async {
-    final file = File(path);
-    await file.writeAsString(content, mode: FileMode.append, encoding: utf8);
+    throw FileSystemException('Cannot rename a non-existent file or directory', oldPath);
   }
 }

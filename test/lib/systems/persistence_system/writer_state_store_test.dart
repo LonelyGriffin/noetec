@@ -4,19 +4,20 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Critical-path tests for the v3 writer state `.noetec/state.sqlite`
-// (STORAGE_REDESIGN_PLAN.md §11–§12, §14 "SQLite и сквозные сценарии",
-// docs/decisions/0015-local-sqlite-index.md). These run against a real
-// SQLite database on a real filesystem: restart durability, outbox/head
-// atomicity and idempotent retry, recovery between publication stages, and
-// the lost-database semantics that force a new device identity.
+// (ADR-0015, docs/contracts/sync-transactions-v3.md §10, §12). These run
+// against a real SQLite database on a real filesystem: restart durability,
+// outbox/head atomicity and idempotent retry, recovery between publication
+// stages, and the lost-database semantics that force a new device identity.
 
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noetec/entity/page/schema/blob_reference.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
 import 'package:noetec/entity/sync_tx/transaction_codec.dart';
 import 'package:noetec/systems/persistence_system/v3/writer_state_store.dart';
+import 'package:noetec/systems/sync_v3_system/blob_publication.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
@@ -574,6 +575,189 @@ void main() {
       store.markJournalPublished(1, headContentHash: 'aa' * 32, coveredBytes: 7);
       expect(store.ownHead.activeContentHash, 'aa' * 32);
       expect(store.ownHead.activeCoveredBytes, 7);
+    });
+  });
+
+  group('WriterStateStore schema v4 —', () {
+    const deviceId = '00000000-6666-4000-8000-00000000000a';
+    const userId = 'aaaaaaaa-5555-4000-8000-000000000001';
+
+    WriterStateStore seedStoreWithPending() {
+      for (final suffix in ['', '-wal', '-shm']) {
+        final stale = File('$statePath$suffix');
+        if (stale.existsSync()) stale.deleteSync();
+      }
+      final store = WriterStateStore.create(stateFilePath: statePath, deviceId: deviceId, userId: userId, activeSegmentId: 'seg-0001');
+      final first = tx(1);
+      store.beginPublication(transaction: first, exactBytes: txBytes(first), affectedBlockIds: const ['b1']);
+      return store;
+    }
+
+    test('rejects v2, v3 and v5 without modifying user_version, schema or rows', () {
+      for (final version in [2, 3, 5]) {
+        for (final suffix in ['', '-wal', '-shm']) {
+          final stale = File('$statePath$suffix');
+          if (stale.existsSync()) stale.deleteSync();
+        }
+        final seeded = seedStoreWithPending();
+        seeded.close();
+        final setup = sqlite3.open(statePath);
+        if (version < 4) {
+          setup.execute('ALTER TABLE outbox DROP COLUMN required_blobs');
+        }
+        setup.execute('PRAGMA user_version = $version;');
+        setup.close();
+
+        final beforeBytes = File(statePath).readAsBytesSync();
+        expect(() => WriterStateStore.open(statePath), throwsA(isA<WriterStateUnusableException>()), reason: 'v$version must be rejected without migration');
+
+        final raw = sqlite3.open(statePath);
+        expect(raw.select('PRAGMA user_version;').first.columnAt(0), version);
+        expect(raw.select('SELECT seq, stage, affected_set FROM outbox').single, {'seq': 1, 'stage': 'recorded', 'affected_set': '["b1"]'});
+        expect(raw.select('SELECT seq FROM active_entries').single['seq'], 1);
+        if (version < 4) {
+          expect(raw.select('PRAGMA table_info(outbox);').map((row) => row['name']), isNot(contains('required_blobs')));
+        }
+        raw.close();
+        expect(File(statePath).readAsBytesSync(), beforeBytes, reason: 'rejecting v$version must not rewrite the database file');
+      }
+    });
+
+    test('validates exact v4 table columns without modifying the database', () {
+      final corruptions = <String, String>{
+        'meta': 'CREATE TABLE meta (key TEXT PRIMARY KEY)',
+        'active_entries': 'CREATE TABLE active_entries (seq INTEGER PRIMARY KEY, tx_bytes BLOB NOT NULL)',
+        'outbox': 'CREATE TABLE outbox (seq INTEGER PRIMARY KEY, tx_bytes BLOB NOT NULL, affected_set TEXT NOT NULL, stage TEXT NOT NULL, updated_at_ms INTEGER NOT NULL)',
+        'branch_created': 'CREATE TABLE branch_created (branch_id TEXT NOT NULL, position INTEGER NOT NULL, block_id TEXT NOT NULL, extra TEXT, PRIMARY KEY (branch_id, position))',
+      };
+      for (final entry in corruptions.entries) {
+        final seeded = seedStoreWithPending();
+        seeded.close();
+        final db = sqlite3.open(statePath)
+          ..execute('DROP TABLE ${entry.key}')
+          ..execute(entry.value);
+        db.close();
+
+        expect(() => WriterStateStore.open(statePath), throwsA(isA<WriterStateUnusableException>()), reason: 'malformed v4 ${entry.key} must be rejected');
+        final check = sqlite3.open(statePath);
+        expect(check.select('PRAGMA user_version;').first.columnAt(0), WriterStateStore.schemaVersion);
+        if (entry.key != 'outbox') {
+          expect(check.select('SELECT seq, stage FROM outbox').single['stage'], 'recorded');
+        }
+        check.close();
+      }
+    });
+
+    test('required_blobs roundtrip preserves references and native paths; empty sources default to []', () {
+      final store = WriterStateStore.create(stateFilePath: statePath, deviceId: deviceId, userId: userId, activeSegmentId: 'seg-0001');
+      final first = tx(1);
+      final second = tx(2);
+      final reference = BlobReference(algorithm: 'sha256', hash: 'ab' * 32, size: 4, mime: 'text/plain', name: 'note.txt');
+      final source = RequiredBlob(reference: reference, sourcePath: p.join(tempDir.path, 'native sources', 'note.txt'));
+
+      final recorded = store.beginPublication(transaction: first, exactBytes: txBytes(first), affectedBlockIds: const ['b1'], requiredBlobs: [source]);
+      expect(recorded.requiredBlobs, hasLength(1));
+      store.markJournalPublished(1);
+      store.beginPublication(transaction: second, exactBytes: txBytes(second), affectedBlockIds: const ['b2']);
+      store.close();
+
+      final reopened = WriterStateStore.open(statePath);
+      addTearDown(reopened.close);
+      final pending = reopened.pendingPublications();
+      final restoredBlob = pending.first.requiredBlobs.single;
+      expect(restoredBlob.reference.toJson(), reference.toJson());
+      expect(restoredBlob.sourcePath, p.join(tempDir.path, 'native sources', 'note.txt'));
+      expect(pending.last.requiredBlobs, isEmpty);
+
+      final raw = sqlite3.open(statePath);
+      final column = raw.select('PRAGMA table_info(outbox);').singleWhere((row) => row['name'] == 'required_blobs');
+      expect(column['notnull'], 1, reason: 'new v4 databases declare outbox.required_blobs NOT NULL');
+      raw.close();
+    });
+
+    test('conflicting required_blobs on an idempotent retry is a fork; identical retry succeeds', () {
+      final store = seedStoreWithPending();
+      addTearDown(store.close);
+      final first = tx(1);
+      final reference = BlobReference(algorithm: 'sha256', hash: 'ab' * 32, size: 3);
+      final sourceA = RequiredBlob(reference: reference, sourcePath: p.join(tempDir.path, 'a.bin'));
+      final sourceB = RequiredBlob(reference: reference, sourcePath: p.join(tempDir.path, 'b.bin'));
+
+      store.markJournalPublished(1);
+      final retriedEmpty = store.beginPublication(transaction: first, exactBytes: txBytes(first), affectedBlockIds: const ['b1']);
+      expect(retriedEmpty.requiredBlobs, isEmpty);
+
+      final withBlob = tx(2);
+      store.beginPublication(transaction: withBlob, exactBytes: txBytes(withBlob), affectedBlockIds: const ['b2'], requiredBlobs: [sourceA]);
+      expect(
+        () => store.beginPublication(transaction: withBlob, exactBytes: txBytes(withBlob), affectedBlockIds: const ['b2'], requiredBlobs: [sourceB]),
+        throwsA(isA<WriterStateForkException>()),
+      );
+      expect(() => store.beginPublication(transaction: withBlob, exactBytes: txBytes(withBlob), affectedBlockIds: const ['b2']), throwsA(isA<WriterStateForkException>()));
+      final identical = store.beginPublication(transaction: withBlob, exactBytes: txBytes(withBlob), affectedBlockIds: const ['b2'], requiredBlobs: [sourceA]);
+      expect(identical.requiredBlobs.single.sourcePath, sourceA.sourcePath);
+      expect(store.pendingPublications().last.requiredBlobs.single.sourcePath, sourceA.sourcePath);
+    });
+
+    test('NULL or malformed required_blobs fails reads and retries with WriterStateUnusableException without backfilling', () {
+      final store = seedStoreWithPending();
+      addTearDown(store.close);
+      final first = tx(1);
+      final source = RequiredBlob(
+        reference: BlobReference(algorithm: 'sha256', hash: 'ab' * 32, size: 3),
+        sourcePath: p.join(tempDir.path, 'a.bin'),
+      );
+
+      // Simulate an early v4 database whose outbox column allowed NULL.
+      final raw = sqlite3.open(statePath)
+        ..execute('ALTER TABLE outbox RENAME TO outbox_old')
+        ..execute('''
+          CREATE TABLE outbox (
+            seq INTEGER PRIMARY KEY CHECK (seq >= 1),
+            tx_bytes BLOB NOT NULL,
+            affected_set TEXT NOT NULL,
+            stage TEXT NOT NULL CHECK (stage IN ('recorded', 'journalPublished', 'mergeApplied')),
+            updated_at_ms INTEGER NOT NULL,
+            required_blobs TEXT
+          )
+        ''')
+        ..execute('INSERT INTO outbox SELECT * FROM outbox_old')
+        ..execute('DROP TABLE outbox_old')
+        ..execute('UPDATE outbox SET required_blobs = NULL WHERE seq = 1');
+      raw.close();
+
+      expect(() => store.pendingPublications(), throwsA(isA<WriterStateUnusableException>()));
+      expect(
+        () => store.beginPublication(transaction: first, exactBytes: txBytes(first), affectedBlockIds: const ['b1'], requiredBlobs: [source]),
+        throwsA(isA<WriterStateUnusableException>()),
+        reason: 'a retry must reject a corrupt NULL row instead of backfilling it',
+      );
+      final check = sqlite3.open(statePath);
+      expect(check.select('SELECT required_blobs FROM outbox WHERE seq = 1').single['required_blobs'], isNull);
+      check.close();
+
+      for (final malformed in ['{broken-json', '{}', '[{"sourcePath": "/tmp/a.bin"}]']) {
+        final update = sqlite3.open(statePath)..execute('UPDATE outbox SET required_blobs = ? WHERE seq = 1', [malformed]);
+        update.close();
+        expect(() => store.pendingPublications(), throwsA(isA<WriterStateUnusableException>()), reason: 'malformed JSON $malformed must fail reads');
+        expect(
+          () => store.beginPublication(transaction: first, exactBytes: txBytes(first), affectedBlockIds: const ['b1'], requiredBlobs: [source]),
+          throwsA(isA<WriterStateUnusableException>()),
+        );
+      }
+    });
+
+    test('SQLite read failures after open normalize to WriterStateUnusableException', () {
+      final store = seedStoreWithPending();
+      final raw = sqlite3.open(statePath)
+        ..execute('DROP TABLE active_entries')
+        ..execute('DROP TABLE outbox');
+      raw.close();
+      addTearDown(store.close);
+
+      expect(() => store.activeSegmentEntries(), throwsA(isA<WriterStateUnusableException>()));
+      expect(() => store.pendingPublications(), throwsA(isA<WriterStateUnusableException>()));
+      expect(() => store.loadBranches(), returnsNormally);
     });
   });
 }

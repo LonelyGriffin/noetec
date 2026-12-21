@@ -3,8 +3,8 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
+import 'package:noetec/entity/json_values.dart';
 import 'package:noetec/entity/page/schema/inline_value.dart';
-import 'package:noetec/service/json_values.dart';
 
 /// A typed block of the shared block schema. The same shape is materialized
 /// from the journal and used by sync payloads.
@@ -12,7 +12,7 @@ import 'package:noetec/service/json_values.dart';
 /// Structural placement is [parentId]: `null` means a direct child of the
 /// page root block, otherwise the value is the ID of another block in the
 /// same page. Sibling order is not stored on the block; it is defined by the
-/// order of blocks inside the owning [PageDocument].
+/// order of blocks inside the owning [MaterializedPage].
 ///
 /// View-specific placement (e.g. a board position scoped to a view) and any
 /// other member this version does not interpret live in [extension] as typed
@@ -21,25 +21,15 @@ class PageBlock {
   /// Members owned by the block schema; [extension] must not use these keys.
   static const Set<String> knownMembers = {'id', 'type', 'parent', 'props', 'segments'};
 
-  PageBlock({
-    required this.id,
-    required this.type,
-    this.parentId,
-    this.parentPresent = true,
-    Map<String, Object?>? props,
-    List<InlineValue>? segments,
-    Map<String, Object?> extension = const {},
-  }) : props = props == null ? null : Map.unmodifiable(props),
-       segments = segments == null ? null : List.unmodifiable(segments),
-       extension = Map.unmodifiable(extension) {
+  PageBlock({required this.id, required this.type, this.parentId, Map<String, Object?>? props, List<InlineValue>? segments, Map<String, Object?> extension = const {}})
+    : props = props == null ? null : Map.unmodifiable(props),
+      segments = segments == null ? null : List.unmodifiable(segments),
+      extension = Map.unmodifiable(extension) {
     if (id.isEmpty) {
       throw ArgumentError.value(id, 'id', 'must not be empty');
     }
     if (type.isEmpty) {
       throw ArgumentError.value(type, 'type', 'must not be empty');
-    }
-    if (parentId != null && !parentPresent) {
-      throw ArgumentError.value(parentPresent, 'parentPresent', 'must be true when parentId is set');
     }
     final collision = extension.keys.where(knownMembers.contains).toList();
     if (collision.isNotEmpty) {
@@ -52,12 +42,6 @@ class PageBlock {
 
   /// Structural parent; `null` denotes a direct child of the page root.
   final String? parentId;
-
-  /// Whether the `parent` member was present in the source document. New
-  /// blocks default to `true` so the canonical writer always emits the
-  /// member; a block read from a document without `parent` stays absent
-  /// through a read/write cycle instead of gaining a present null.
-  final bool parentPresent;
 
   /// Semantic and technical properties; `null` means the member is absent.
   final Map<String, Object?>? props;
@@ -75,13 +59,12 @@ class PageBlock {
           other.id == id &&
           other.type == type &&
           other.parentId == parentId &&
-          other.parentPresent == parentPresent &&
           jsonDeepEquals(other.props, props) &&
           _segmentsEqual(other.segments, segments) &&
           jsonDeepEquals(other.extension, extension));
 
   @override
-  int get hashCode => Object.hash(id, type, parentId, parentPresent, jsonDeepHash(props), jsonDeepHash(extension), _segmentsHash(segments));
+  int get hashCode => Object.hash(id, type, parentId, jsonDeepHash(props), jsonDeepHash(extension), _segmentsHash(segments));
 
   @override
   String toString() => 'PageBlock(id: $id, type: $type, parentId: $parentId)';

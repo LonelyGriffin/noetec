@@ -6,9 +6,9 @@
 import 'package:command_it/command_it.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:noetec/service/vault_file_service.dart';
+import 'package:noetec/systems/page_system/page_catalog_service.dart';
+import 'package:noetec/systems/page_system/page_rename_controller.dart';
 import 'package:noetec/systems/page_system/page_system.dart';
-import 'package:noetec/systems/vault/rename_controller.dart';
 import 'package:watch_it/watch_it.dart';
 
 class PagesPanel extends WatchingWidget {
@@ -17,9 +17,9 @@ class PagesPanel extends WatchingWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final tree = watchValue<VaultFileService, List<PageFileNode>>((s) => s.fileTree);
-    final vaultFileService = di<VaultFileService>();
-    registerHandler<RenameController, CommandError<String>?>(
+    final entries = watchValue<PageCatalogService, List<PageCatalogEntry>>((s) => s.entries);
+    final catalogService = di<PageCatalogService>();
+    registerHandler<PageRenameController, CommandError<String>?>(
       select: (controller) => controller.confirmCommand.errors,
       handler: (context, error, cancel) {
         if (error == null) return;
@@ -37,118 +37,102 @@ class PagesPanel extends WatchingWidget {
               Expanded(
                 child: Text('Pages', style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
               ),
-              IconButton(icon: const Icon(Icons.add, size: 18), tooltip: 'New Page', onPressed: () => _createPage(vaultFileService)),
+              IconButton(icon: const Icon(Icons.add, size: 18), tooltip: 'New Page', onPressed: () => _createPage(catalogService)),
             ],
           ),
         ),
         Expanded(
-          child: tree.isEmpty
+          child: entries.isEmpty
               ? Center(
                   child: Text('No pages yet', style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                 )
               : ListView(
                   padding: const EdgeInsets.symmetric(horizontal: 8),
-                  children: [for (final node in tree) _TreeNode(node: node, depth: 0)],
+                  children: [for (final entry in entries) _PageEntryTile(key: ValueKey('page-${entry.pageId}'), entry: entry)],
                 ),
         ),
       ],
     );
   }
 
-  Future<void> _createPage(VaultFileService vaultFileService) async {
-    final pageId = await vaultFileService.createPage();
+  Future<void> _createPage(PageCatalogService catalogService) async {
+    final pageId = await catalogService.createPage();
     final page = await di<PageSystem>().loadPage(pageId);
-    di<RenameController>().beginCommand.run(page.id);
+    di<PageRenameController>().beginCommand.run(page.id);
   }
 }
 
-class _TreeNode extends StatefulWidget {
-  const _TreeNode({required this.node, required this.depth});
+class _PageEntryTile extends StatefulWidget {
+  const _PageEntryTile({required this.entry, super.key});
 
-  final PageFileNode node;
-  final int depth;
+  final PageCatalogEntry entry;
 
   @override
-  State<_TreeNode> createState() => _TreeNodeState();
+  State<_PageEntryTile> createState() => _PageEntryTileState();
 }
 
-class _TreeNodeState extends State<_TreeNode> {
-  bool _expanded = true;
-
+class _PageEntryTileState extends State<_PageEntryTile> {
   @override
   Widget build(BuildContext context) {
-    final node = widget.node;
-    final isFolder = node is PageFileFolder;
-    final children = isFolder ? node.children : <PageFileNode>[];
-    final hasChildren = children.isNotEmpty;
+    final entry = widget.entry;
     final theme = Theme.of(context);
-    final vaultFileService = di<VaultFileService>();
-    final renameController = di<RenameController>();
+    final catalogService = di<PageCatalogService>();
+    final renameController = di<PageRenameController>();
 
     return ListenableBuilder(
-      listenable: Listenable.merge([renameController.activePageId, vaultFileService.selectedPageId]),
+      listenable: Listenable.merge([renameController.activePageId, catalogService.selectedPageId]),
       builder: (context, _) {
-        final isRenaming = node is PageFileItem && renameController.activePageId.value == node.pageId;
-        final isSelected = node is PageFileItem && vaultFileService.selectedPageId.value == node.pageId;
+        final isRenaming = renameController.activePageId.value == entry.pageId;
+        final isSelected = catalogService.selectedPageId.value == entry.pageId;
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            InkWell(
-              borderRadius: BorderRadius.circular(6),
-              onTap: () => _handleTap(isFolder, hasChildren, node),
-              child: Container(
-                decoration: BoxDecoration(color: isSelected ? theme.colorScheme.primaryContainer.withValues(alpha: 0.3) : null, borderRadius: BorderRadius.circular(6)),
-                padding: EdgeInsets.only(left: 8.0 + widget.depth * 16.0, right: 8, top: 4, bottom: 4),
-                child: Row(
-                  children: [
-                    if (isFolder) Icon(_expanded ? Icons.expand_more : Icons.chevron_right, size: 18, color: theme.colorScheme.onSurfaceVariant) else const SizedBox(width: 18),
-                    const SizedBox(width: 4),
-                    Icon(isFolder ? Icons.folder_outlined : Icons.article_outlined, size: 18, color: theme.colorScheme.onSurfaceVariant),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: isRenaming ? _RenameField(node: node) : Text(node.name, style: theme.textTheme.bodyMedium, overflow: TextOverflow.ellipsis),
-                    ),
-                  ],
+        return InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: () => _handleTap(catalogService, renameController, entry),
+          child: Container(
+            decoration: BoxDecoration(color: isSelected ? theme.colorScheme.primaryContainer.withValues(alpha: 0.3) : null, borderRadius: BorderRadius.circular(6)),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Row(
+              children: [
+                Icon(Icons.article_outlined, size: 18, color: theme.colorScheme.onSurfaceVariant),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: isRenaming
+                      ? _RenameField(key: ValueKey('rename-${entry.pageId}'), entry: entry)
+                      : Text(entry.name, style: theme.textTheme.bodyMedium, overflow: TextOverflow.ellipsis),
                 ),
-              ),
+              ],
             ),
-            if (isFolder && hasChildren && _expanded) ...children.map((child) => _TreeNode(node: child, depth: widget.depth + 1)),
-          ],
+          ),
         );
       },
     );
   }
 
-  void _handleTap(bool isFolder, bool hasChildren, PageFileNode node) {
-    final vaultFileService = di<VaultFileService>();
+  void _handleTap(PageCatalogService catalogService, PageRenameController renameController, PageCatalogEntry entry) {
+    final isSecondTap = catalogService.selectedPageId.value == entry.pageId;
+    catalogService.selectedPageId.value = entry.pageId;
 
-    if (isFolder && hasChildren) {
-      setState(() => _expanded = !_expanded);
-    }
-    if (node is PageFileItem) {
-      final isSecondTap = vaultFileService.selectedPageId.value == node.pageId;
-      vaultFileService.selectedPageId.value = node.pageId;
-
-      if (isSecondTap) {
-        di<RenameController>().beginCommand.run(node.pageId);
-      } else {
-        _openPage(node);
-      }
+    if (isSecondTap) {
+      renameController.beginCommand.run(entry.pageId);
     } else {
-      vaultFileService.selectedPageId.value = null;
+      _openPage(entry);
     }
   }
 
-  Future<void> _openPage(PageFileItem item) async {
-    await di<PageSystem>().loadPage(item.pageId);
+  Future<void> _openPage(PageCatalogEntry entry) async {
+    try {
+      await di<PageSystem>().loadPage(entry.pageId);
+    } on Object catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not open page: $error')));
+    }
   }
 }
 
 class _RenameField extends StatefulWidget {
-  const _RenameField({required this.node});
+  const _RenameField({required this.entry, super.key});
 
-  final PageFileItem node;
+  final PageCatalogEntry entry;
 
   @override
   State<_RenameField> createState() => _RenameFieldState();
@@ -157,41 +141,44 @@ class _RenameField extends StatefulWidget {
 class _RenameFieldState extends State<_RenameField> {
   late final TextEditingController _controller;
   late final FocusNode _focusNode;
-  late final RenameController _rename;
+  late final PageRenameController _rename;
+  bool _cancelled = false;
 
   @override
   void initState() {
     super.initState();
-    _rename = di<RenameController>();
-    // The node name IS the page title (the file name additionally carries
-    // the page id and the v4 extension, which the title must not).
-    _controller = TextEditingController(text: widget.node.name);
-    _focusNode = FocusNode();
+    _rename = di<PageRenameController>();
+    _controller = TextEditingController(text: widget.entry.name);
+    _focusNode = FocusNode(onKeyEvent: _onKeyEvent);
     _focusNode.addListener(_onFocusChange);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       _focusNode.requestFocus();
       _controller.selection = TextSelection(baseOffset: 0, extentOffset: _controller.text.length);
     });
   }
 
+  KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is KeyDownEvent && event.logicalKey == LogicalKeyboardKey.escape) {
+      _onCancel();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   void _onFocusChange() {
-    if (!_focusNode.hasFocus) {
+    if (!_focusNode.hasFocus && !_cancelled) {
       _onCommit();
     }
   }
 
-  /// Reports the "commit" intent to the [RenameController].
-  ///
-  /// Both Enter ([TextField.onSubmitted]) and focus-loss funnel through here,
-  /// and the controller guarantees the rename runs at most once per session —
-  /// the second call observes a non-`editing` phase and is a no-op. This view
-  /// no longer calls `renamePage` or touches `renamingPath` itself.
   void _onCommit() {
+    if (_cancelled) return;
     _rename.confirmCommand.run(_controller.text);
   }
 
-  /// Reports the "cancel" intent (Escape) to the [RenameController].
   void _onCancel() {
+    _cancelled = true;
     _rename.cancelCommand.run();
   }
 
@@ -205,21 +192,13 @@ class _RenameFieldState extends State<_RenameField> {
 
   @override
   Widget build(BuildContext context) {
-    return KeyboardListener(
-      focusNode: FocusNode(),
-      onKeyEvent: (event) {
-        if (event.logicalKey == LogicalKeyboardKey.escape) {
-          _onCancel();
-        }
-      },
-      child: TextField(
-        controller: _controller,
-        focusNode: _focusNode,
-        autofocus: true,
-        decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(vertical: 2, horizontal: 4), border: InputBorder.none),
-        style: Theme.of(context).textTheme.bodyMedium,
-        onSubmitted: (_) => _onCommit(),
-      ),
+    return TextField(
+      controller: _controller,
+      focusNode: _focusNode,
+      autofocus: true,
+      decoration: const InputDecoration(isDense: true, contentPadding: EdgeInsets.symmetric(vertical: 2, horizontal: 4), border: InputBorder.none),
+      style: Theme.of(context).textTheme.bodyMedium,
+      onSubmitted: (_) => _onCommit(),
     );
   }
 }

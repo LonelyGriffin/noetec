@@ -23,10 +23,10 @@ import 'package:noetec/systems/sync_v3_system/merge_state.dart';
 import 'sync_v3_harness.dart';
 
 void main() {
-  late SyncV3MergeEngine engine;
+  late MergeEngine engine;
 
   setUp(() {
-    engine = SyncV3MergeEngine();
+    engine = MergeEngine();
   });
 
   /// The shared scenario: every list element is built once and reused across

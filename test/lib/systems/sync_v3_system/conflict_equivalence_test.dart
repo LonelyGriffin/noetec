@@ -20,10 +20,10 @@ import 'package:noetec/systems/sync_v3_system/merge_state.dart';
 import 'sync_v3_harness.dart';
 
 void main() {
-  late SyncV3MergeEngine engine;
+  late MergeEngine engine;
 
   setUp(() {
-    engine = SyncV3MergeEngine();
+    engine = MergeEngine();
   });
 
   ({MergeState state, ValueVersionId created, TxFactory alice, TxFactory bob}) setupBlock() {

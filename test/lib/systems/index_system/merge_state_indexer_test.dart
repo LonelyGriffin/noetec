@@ -25,7 +25,7 @@ void main() {
 
   test('indexer extracts displayed state: pages, parents, props, refs, text', () {
     final state = MergeState();
-    final engine = SyncV3MergeEngine();
+    final engine = MergeEngine();
     final first = tx(1, [
       CreateBlockChange(blockId: 'page-1', type: 'page', parentId: null, orderKey: 'n', props: const {'title': 'Ideas'}),
     ]);
@@ -79,7 +79,7 @@ void main() {
         properties: const [PropertySchema(key: 'assignee', policy: FieldMergePolicy.conflict, reference: true)],
       ),
     );
-    final engine = SyncV3MergeEngine();
+    final engine = MergeEngine();
     final txs = [
       tx(1, [
         CreateBlockChange(blockId: 'page-1', type: 'page', parentId: null, orderKey: 'n'),
@@ -168,7 +168,7 @@ void main() {
   test('indexer extracts view placements and blob availability', () {
     final blobHash = 'a' * 64;
     final state = MergeState();
-    final engine = SyncV3MergeEngine();
+    final engine = MergeEngine();
     final txs = [
       tx(1, [CreateBlockChange(blockId: 'page-1', type: 'page', parentId: null, orderKey: 'n')]),
       tx(2, [

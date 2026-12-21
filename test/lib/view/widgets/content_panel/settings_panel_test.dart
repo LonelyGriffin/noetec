@@ -24,26 +24,6 @@ import '../../../../helpers/user_device_harness.dart';
 /// same widget type, so type-based finders are ambiguous).
 Finder _textFieldWithLabel(String label) => find.byWidgetPredicate((widget) => widget is TextField && widget.decoration?.labelText == label);
 
-/// Runs [start] and swallows the error the command rethrows; the failure is
-/// observed on the command's `errors` notifier (asserted by the caller).
-/// Mirrors the controller suite's helper.
-Future<void> runSwallow(Future<void> Function() start) async {
-  try {
-    await start();
-  } catch (_) {
-    // Expected for the error paths under test.
-  }
-}
-
-/// Waits until [command] records an error on its `errors` notifier. The
-/// notifier is populated by a deferred listener, so poll for it by pumping
-/// fake time (a bare `Future.delayed` would deadlock the fake-async zone).
-Future<void> settleErrors(WidgetTester tester, Command command) async {
-  for (var i = 0; i < 250 && command.errors.value == null; i++) {
-    await tester.pump(const Duration(milliseconds: 2));
-  }
-}
-
 /// Renders the [SettingsPanel] over a vault the given [harness] manages (the
 /// harness's [UserDeviceController] and [VaultSystem] are wired into get_it,
 /// which the panel resolves via `di<...>()`).
@@ -154,6 +134,20 @@ void main() {
     expect(h.controller.state.value!.device!.name, 'Renamed Laptop');
   });
 
+  testWidgets('device rename dialog updates the Rename button reactively as the name changes', (tester) async {
+    await _pumpSettings(tester);
+    await tester.tap(find.byTooltip('Rename device'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '   ');
+    await tester.pump();
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Rename')).onPressed, isNull);
+
+    await tester.enterText(find.byType(TextField), 'Studio PC');
+    await tester.pump();
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Rename')).onPressed, isNotNull);
+  });
+
   testWidgets('does not offer enrollment from a bare public key (§3.2)', (tester) async {
     final (h, _) = await _pumpSettings(tester);
     expect(h.controller.isOperatorOwner, isTrue);
@@ -227,7 +221,7 @@ void main() {
       // time is pumped — the swallowing handler must be attached before that.
       final future = b.controller.createInvitationCommand.runAsync((participantName: 'Alice'));
       final swallowed = runSwallow(() => future);
-      await settleErrors(tester, b.controller.createInvitationCommand);
+      await settleErrors(b.controller.createInvitationCommand, tester: tester);
       await swallowed;
       expect(b.controller.createInvitationCommand.errors.value, isNotNull);
       expect(b.controller.createInvitationCommand.errors.value!.error, isA<UserDeviceError>());

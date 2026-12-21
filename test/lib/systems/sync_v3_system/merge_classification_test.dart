@@ -22,10 +22,10 @@ import 'package:noetec/systems/sync_v3_system/merge_state.dart';
 import 'sync_v3_harness.dart';
 
 void main() {
-  late SyncV3MergeEngine engine;
+  late MergeEngine engine;
 
   setUp(() {
-    engine = SyncV3MergeEngine();
+    engine = MergeEngine();
   });
 
   ({MergeState state, ValueVersionId created, TxFactory alice, TxFactory bob}) setupBlock() {
@@ -504,12 +504,12 @@ void main() {
       final create = alice.build((c) {
         c.create("block-1", "paragraph");
       });
-      expect(SyncV3MergeEngine().apply(state, create).status, ApplyStatus.applied);
+      expect(MergeEngine().apply(state, create).status, ApplyStatus.applied);
 
       final exotic = alice.build((c) {
         c.field("block-1", "props.status", base: [], value: "x", policy: "crdt-auto");
       });
-      final result = SyncV3MergeEngine().apply(state, exotic);
+      final result = MergeEngine().apply(state, exotic);
       expect(result.status, ApplyStatus.unsupported, reason: result.reason);
       expect(state.transactions.containsKey(exotic.txId.canonical), isFalse, reason: "unsupported transactions never apply partially (§3)");
     });

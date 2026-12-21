@@ -13,57 +13,11 @@ import 'package:noetec/entity/sync_tx/transaction.dart';
 import 'package:noetec/systems/stream_v3_system/segment_codec.dart';
 import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
 import 'package:noetec/systems/stream_v3_system/stream_positions.dart';
-import 'package:noetec/systems/sync_v3_system/merge_engine.dart';
-import 'package:noetec/systems/sync_v3_system/merge_state.dart';
 import 'package:noetec/systems/sync_v3_system/sync_rebuild.dart';
 
-import 'sync_v3_stage4_harness.dart';
+import '../../../helpers/journal_test_vault.dart';
 
 void main() {
-  test('rebuilt page contains root properties and typed descendant blocks', () async {
-    final tx1 = SyncTransaction(
-      streamId: streamA1,
-      seq: 1,
-      hlcKey: hlc(1700000001010).toKey(),
-      parents: const [],
-      changes: [
-        CreateBlockChange(blockId: 'page-1', type: 'page', parentId: null, orderKey: 'n', props: const {'title': 'Ideas'}),
-      ],
-    );
-    final tx2 = SyncTransaction(
-      streamId: streamA1,
-      seq: 2,
-      hlcKey: hlc(1700000001020).toKey(),
-      parents: [tx1.txId],
-      changes: [
-        CreateBlockChange(
-          blockId: 'block-10',
-          type: 'paragraph',
-          parentId: 'page-1',
-          orderKey: 'a',
-          content: [
-            {'type': 'text', 'text': 'hello'},
-          ],
-        ),
-      ],
-    );
-    final state = MergeState();
-    final engine = SyncV3MergeEngine();
-    expect(engine.apply(state, tx1).status, ApplyStatus.applied);
-    expect(engine.apply(state, tx2).status, ApplyStatus.applied);
-
-    final rebuilder = ProjectionRebuilder();
-    expect(rebuilder.pageRoots(state), ['page-1']);
-    final page = rebuilder.rebuildPage(state, 'page-1')!;
-    expect(page.rootProps['title'], 'Ideas');
-
-    expect(page.pageId, 'page-1');
-    expect(page.blocks.map((block) => block.id), ['block-10']);
-    expect(page.blocks.single.parentId, isNull);
-    expect(page.blocks.single.segments!.single.type, 'text');
-    expect(page.blocks.single.segments!.single.fields['text'], 'hello');
-  });
-
   test('rebuilder keeps the position when a transaction cannot merge; a rebuild with the causality fixed advances', () async {
     final keys = await crypto.generateEd25519KeyPair();
     const codec = SegmentCodec();

@@ -4,8 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Vault-wide CAS publication and verified delivery
-// (docs/contracts/content-addressed-blobs-v1.md §2, §4 and the CAS matrix in
-// STORAGE_REDESIGN_PLAN.md §14): identical bytes give one object, different
+// (docs/contracts/content-addressed-blobs-v1.md §2, §4, §8): identical bytes give one object, different
 // bytes give different names, a repeated publication is idempotent, a
 // partial or hash-mismatched object never becomes visible, and the source is
 // never modified. Hashing is streaming: the large-file test would exhaust

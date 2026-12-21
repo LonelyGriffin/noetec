@@ -4,15 +4,13 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Blob delivery across a sync transport (docs/contracts/content-addressed-blobs-v1.md
-// §4–§5, STORAGE_REDESIGN_PLAN.md §10): a signed transaction may arrive
-// before its referenced object. That is a waiting state, never a signature
-// failure — the transaction applies normally and the reference is reported
-// pending until the object verifies. Delivery is incremental (the object is
-// never required in memory), the size and hash are verified before the
-// object becomes visible under its content-addressed name, a corrupt or
-// short delivery is rejected without touching anything else, and repeated
-// delivery is idempotent. A permanently missing object is an availability
-// failure to report, not a reason to substitute a different object.
+// §4–§5): a signed transaction may arrive before its referenced object. That
+// is a waiting state, never a signature failure — the transaction applies and
+// the reference stays pending until the object verifies. Delivery is streamed;
+// size and hash are verified before the object becomes visible under its
+// content-addressed name, corrupt/short deliveries are rejected without side
+// effects, and repeated delivery is idempotent. A permanently missing object
+// is reported as an availability failure, never substituted.
 
 import 'package:noetec/entity/page/schema/blob_reference.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';

@@ -16,8 +16,8 @@
 Verified platform: **Windows desktop**. Current automated baseline reported for
 this model:
 
-- **507 unit tests**.
-- **5 Windows integration test files**:
+- The unit/widget suite run by `flutter test`.
+- Windows integration scenarios:
   - [editor_interaction_test.dart](../../integration_test/editor_interaction_test.dart) — dirty-tab indicator and tab close behavior;
   - [saved_restart_test.dart](../../integration_test/saved_restart_test.dart) — saved text and clean state survive app recreation; page identity and session survive rename and restart without live page files;
   - [unsaved_restart_test.dart](../../integration_test/unsaved_restart_test.dart) — unsaved branches survive graceful and abrupt app recreation, then save cleanly;

@@ -14,8 +14,10 @@ class PageSelectionSubsystem {
 
   PageSelectionSubsystem(this._pageSystem);
 
-  void moveCursor(CursorMoveDirection direction) {
-    final page = _pageSystem.getActivePage();
+  PageEntity? _resolvePage(String? pageId) => pageId != null ? _pageSystem.openPages[pageId] : _pageSystem.getActivePage();
+
+  void moveCursor(CursorMoveDirection direction, {String? pageId}) {
+    final page = _resolvePage(pageId);
     if (page == null) return;
 
     final selection = page.selection.value;
@@ -67,8 +69,8 @@ class PageSelectionSubsystem {
     }
   }
 
-  void extendSelection(CursorMoveDirection direction) {
-    final page = _pageSystem.getActivePage();
+  void extendSelection(CursorMoveDirection direction, {String? pageId}) {
+    final page = _resolvePage(pageId);
     if (page == null) return;
 
     final selection = page.selection.value;
@@ -108,8 +110,9 @@ class PageSelectionSubsystem {
     required String extentBlockId,
     required int extentSegmentIndex,
     required int extentOffset,
+    String? pageId,
   }) {
-    final page = _pageSystem.getActivePage();
+    final page = _resolvePage(pageId);
     if (page == null) return;
 
     final anchorPos = CursorPositionInTextBlock(blockId: anchorBlockId, segmentIndex: anchorSegmentIndex, offset: anchorOffset);
@@ -122,8 +125,8 @@ class PageSelectionSubsystem {
     }
   }
 
-  void selectAll() {
-    final page = _pageSystem.getActivePage();
+  void selectAll({String? pageId}) {
+    final page = _resolvePage(pageId);
     if (page == null) return;
 
     final ids = page.flatBlockIds();
@@ -144,24 +147,30 @@ class PageSelectionSubsystem {
     }
   }
 
-  void setCursorPosition(int flatOffset) {
-    final page = _pageSystem.getActivePage();
+  void setCursorPosition(int flatOffset, {String? pageId, String? blockId}) {
+    final page = _resolvePage(pageId);
     if (page == null) return;
 
-    final selection = page.selection.value;
-    if (selection is! SingleCursorSelectionEntity) return;
-
-    final cursor = selection.cursorPos;
-    if (cursor is! CursorPositionInTextBlock) return;
-
-    final block = page.getBlockById(cursor.blockId);
-    if (block is! TextBlockEntity) return;
+    final TextBlockEntity? block;
+    if (blockId != null) {
+      final target = page.getBlockById(blockId);
+      if (target is! TextBlockEntity) return;
+      block = target;
+    } else {
+      final selection = page.selection.value;
+      if (selection is! SingleCursorSelectionEntity) return;
+      final cursor = selection.cursorPos;
+      if (cursor is! CursorPositionInTextBlock) return;
+      final target = page.getBlockById(cursor.blockId);
+      if (target is! TextBlockEntity) return;
+      block = target;
+    }
 
     page.selection.value = SingleCursorSelectionEntity(cursorPos: block.cursorPosFromFlatOffset(flatOffset));
   }
 
-  void handleClick(String blockId, int segmentIndex, int offset) {
-    final page = _pageSystem.getActivePage();
+  void handleClick(String blockId, int segmentIndex, int offset, {String? pageId}) {
+    final page = _resolvePage(pageId);
     if (page == null) return;
 
     page.selection.value = SingleCursorSelectionEntity(

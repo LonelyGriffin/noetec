@@ -74,7 +74,7 @@ and the [journal-only plan](../../JOURNAL_ONLY_ENGINE_PLAN.md).
 - ✅ Modular monolith engine inside the existing package
   - ✅ Pure-Dart `VaultWriter` owns storage lifecycle, saves, sync rounds, merge/index, conflict resolution, recovery, and materialized pages without importing Flutter UI
   - ✅ Read-only `VaultReader` opens with an explicit trust anchor and has no side effects (no local identity, writer state, directory creation, or vault modification)
-  - ✅ Application adapter (`SyncV3System`) translates engine events into existing reactive UI state; no parallel orchestration path
+  - ✅ Application adapter (`VaultRuntimeAdapter`) translates engine events into existing reactive UI state; no parallel orchestration path
 - ✅ Durable save chain: `outbox + own head → blobs → journal → merge + index → complete`
 - ✅ Local storage boundaries
   - ✅ `.noetec/state.sqlite` holds irreplaceable writer state and unsaved branches
@@ -86,7 +86,7 @@ and the [journal-only plan](../../JOURNAL_ONLY_ENGINE_PLAN.md).
   - ✅ Pages materialize for editor and catalog directly from merge state; no `pages/` files are written
   - ✅ `.noetec/session.json` stores `open_page_ids` and `active_page_id`
 - ✅ Windows verification and M2 acceptance
-  - ✅ Automated baseline: 507 unit tests and 5 Windows integration files (`editor_interaction_test.dart`, `saved_restart_test.dart`, `unsaved_restart_test.dart`, `user_device_management_test.dart`, `storage_recovery_test.dart`)
+  - ✅ Automated baseline: the unit/widget suite and Windows integration scenarios (`editor_interaction_test.dart`, `saved_restart_test.dart`, `unsaved_restart_test.dart`, `user_device_management_test.dart`, `storage_recovery_test.dart`)
   - ✅ `storage_recovery_test.dart` covers `.noetec/cache/` deletion and `state.sqlite` loss with `Start a new device identity`
   - ✅ M2 accepted by the user based on automated tests; a real OS force-kill check was also verified manually (integration tests recreate the app inside the harness rather than killing the OS process)
 

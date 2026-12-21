@@ -173,7 +173,7 @@ class SyncTransactionCodec {
           type: type,
           parentId: _parseOptionalBlockRef(raw['parent'], changeIndex),
           orderKey: order,
-          props: _parseOptionalObject(raw['props'], 'props', changeIndex),
+          props: raw.containsKey('props') ? _parseRequiredObject(raw['props'], 'props', changeIndex) : null,
           content: content,
           extension: extensionWithout(const {'kind', 'block', 'type', 'parent', 'order', 'props', 'content'}),
         );
@@ -267,7 +267,8 @@ class SyncTransactionCodec {
     }
   }
 
-  List<Object?> _parseContent(Object? raw, int changeIndex) {
+  List<Object?>? _parseContent(Object? raw, int changeIndex) {
+    if (raw == null) return null;
     validateContentValue(raw, 'change $changeIndex content');
     return raw as List<Object?>;
   }
@@ -283,8 +284,7 @@ class SyncTransactionCodec {
     }
   }
 
-  Map<String, Object?>? _parseOptionalObject(Object? raw, String member, int changeIndex) {
-    if (raw == null) return null;
+  Map<String, Object?> _parseRequiredObject(Object? raw, String member, int changeIndex) {
     if (raw is! Map<String, Object?>) {
       throw TransactionFormatException('change $changeIndex has a "$member" member that is not an object');
     }

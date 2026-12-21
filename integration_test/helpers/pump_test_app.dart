@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/app/main_app_widget.dart';
 
+import 'ime_text_input.dart';
 import 'slow_motion_hud.dart';
 
 /// Whether the slow-motion HUD mode is enabled for this test process.
@@ -49,6 +50,7 @@ HudCorner get kHudCorner {
 ///   so the test binding's end-of-test invariant (`debugAssertNoTimeDilation`)
 ///   always holds — no `addTearDown` bookkeeping needed here.
 Future<void> pumpTestApp(WidgetTester tester) async {
+  registerImeCapture(tester);
   if (!kSlowMotionEnabled) {
     await tester.pumpWidget(const MainApp());
     return;

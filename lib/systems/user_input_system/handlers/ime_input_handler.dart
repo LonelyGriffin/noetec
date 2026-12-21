@@ -17,6 +17,10 @@ class ImeInputHandler {
 
   VoidCallback? onPlatformImeUpdateNeeded;
 
+  /// True while a DeltaTextInputClient text-input connection is attached, so
+  /// the hardware keyboard handler leaves character insertion to IME deltas.
+  bool deltaClientAttached = false;
+
   void init(PageSystem pageSystem) {
     _pageSystem = pageSystem;
   }
@@ -25,8 +29,20 @@ class ImeInputHandler {
     return _imeStates.putIfAbsent(pageId, () => ValueNotifier(TextEditingValue.empty));
   }
 
+  void clearPage(String pageId) {
+    _imeStates.remove(pageId)?.dispose();
+  }
+
+  void dispose() {
+    for (final state in _imeStates.values) {
+      state.dispose();
+    }
+    _imeStates.clear();
+    onPlatformImeUpdateNeeded = null;
+  }
+
   void syncImeState(String pageId) {
-    final page = _pageSystem.getActivePage();
+    final page = _pageSystem.openPages[pageId];
     if (page == null) return;
 
     getImeState(pageId).value = _computeTextEditingValue(page);
@@ -34,7 +50,7 @@ class ImeInputHandler {
   }
 
   void handleTextDeltas(String pageId, List<TextEditingDelta> deltas) {
-    final page = _pageSystem.getActivePage();
+    final page = _pageSystem.openPages[pageId];
     if (page == null) return;
 
     for (final delta in deltas) {
@@ -52,60 +68,115 @@ class ImeInputHandler {
   }
 
   void _handleInsertion(PageEntity page, String pageId, TextEditingDeltaInsertion delta) {
-    final selection = page.selection.value;
-    if (selection is! SingleCursorSelectionEntity) return;
+    final target = _globalToLocal(page, delta.insertionOffset);
+    if (target == null) {
+      _refreshCache(page, pageId);
+      return;
+    }
 
-    final cursor = selection.cursorPos;
-    if (cursor is! CursorPositionInTextBlock) return;
+    if (page.selection.value is RangeSelectionEntity) {
+      _pageSystem.editing.deleteSelection(pageId: pageId);
+    }
 
-    final block = page.getBlockById(cursor.blockId);
-    if (block is! TextBlockEntity) return;
-
-    final flatOffset = block.flatOffsetFromCursor(cursor.segmentIndex, cursor.offset);
-
-    _pageSystem.editing.insertText(flatOffset, delta.textInserted);
-
-    getImeState(pageId).value = delta.apply(getImeState(pageId).value);
+    _pageSystem.editing.insertText(target.flatOffset, delta.textInserted, pageId: pageId, blockId: target.blockId);
+    _refreshCache(page, pageId);
   }
 
   void _handleReplacement(PageEntity page, String pageId, TextEditingDeltaReplacement delta) {
-    final selection = page.selection.value;
-    if (selection is! SingleCursorSelectionEntity) return;
+    final start = _globalToLocal(page, delta.replacedRange.start);
+    final end = _globalToLocal(page, delta.replacedRange.end);
+    if (start == null || end == null) {
+      _refreshCache(page, pageId);
+      return;
+    }
 
-    final cursor = selection.cursorPos;
-    if (cursor is! CursorPositionInTextBlock) return;
+    if (start.blockId == end.blockId) {
+      _pageSystem.editing.replaceText(start.flatOffset, end.flatOffset, delta.replacementText, pageId: pageId, blockId: start.blockId);
+    } else {
+      final anchor = _localToCursor(page, start);
+      final extent = _localToCursor(page, end);
+      if (anchor == null || extent == null) {
+        _refreshCache(page, pageId);
+        return;
+      }
+      _pageSystem.editing.deleteSelection(
+        pageId: pageId,
+        selection: RangeSelectionEntity(anchor: anchor, extent: extent),
+      );
+      _pageSystem.editing.insertText(start.flatOffset, delta.replacementText, pageId: pageId);
+    }
 
-    _pageSystem.editing.replaceText(delta.replacedRange.start, delta.replacedRange.end, delta.replacementText);
-
-    getImeState(pageId).value = _computeTextEditingValue(page);
+    _refreshCache(page, pageId);
   }
 
   void _handleNonTextUpdate(PageEntity page, String pageId, TextEditingDeltaNonTextUpdate delta) {
-    if (!delta.selection.isCollapsed) return;
+    final base = _globalToLocal(page, delta.selection.baseOffset);
+    final extent = _globalToLocal(page, delta.selection.extentOffset);
+    if (base == null || extent == null) {
+      _refreshCache(page, pageId);
+      return;
+    }
 
-    final selection = page.selection.value;
-    if (selection is! SingleCursorSelectionEntity) return;
+    if (delta.selection.isCollapsed || (base.blockId == extent.blockId && base.flatOffset == extent.flatOffset)) {
+      _pageSystem.selection.setCursorPosition(base.flatOffset, pageId: pageId, blockId: base.blockId);
+    } else {
+      final anchor = _localToCursor(page, base);
+      final extentCursor = _localToCursor(page, extent);
+      if (anchor == null || extentCursor == null) {
+        _refreshCache(page, pageId);
+        return;
+      }
+      page.selection.value = RangeSelectionEntity(anchor: anchor, extent: extentCursor);
+    }
 
-    final cursor = selection.cursorPos;
-    if (cursor is! CursorPositionInTextBlock) return;
+    _refreshCache(page, pageId);
+  }
 
-    _pageSystem.selection.setCursorPosition(delta.selection.baseOffset);
-
+  void _refreshCache(PageEntity page, String pageId) {
     getImeState(pageId).value = _computeTextEditingValue(page);
+  }
+
+  CursorPositionInTextBlock? _localToCursor(PageEntity page, ({String blockId, int flatOffset}) local) {
+    final block = page.getBlockById(local.blockId);
+    if (block is! TextBlockEntity) return null;
+    return block.cursorPosFromFlatOffset(local.flatOffset);
+  }
+
+  /// Maps an offset in the page-wide IME string (text blocks joined by '\n')
+  /// to the containing block and its local flat offset. Offsets outside
+  /// `0..text.length` are rejected rather than clamped.
+  ({String blockId, int flatOffset})? _globalToLocal(PageEntity page, int globalOffset) {
+    if (globalOffset < 0) return null;
+    var cursor = 0;
+
+    for (final blockId in page.flatBlockIds()) {
+      final block = page.getBlockById(blockId);
+      if (block is! TextBlockEntity) continue;
+      final length = block.computeAllSegmentsText().length;
+      final end = cursor + length;
+      if (globalOffset <= end) {
+        return (blockId: block.id, flatOffset: globalOffset - cursor);
+      }
+      cursor = end + 1;
+    }
+
+    return null;
   }
 
   TextEditingValue _computeTextEditingValue(PageEntity page) {
     final buffer = StringBuffer();
     final blockOffsets = <String, int>{};
-    final ids = page.flatBlockIds();
+    final textBlocks = <TextBlockEntity>[];
+    for (final id in page.flatBlockIds()) {
+      final block = page.getBlockById(id);
+      if (block is TextBlockEntity) textBlocks.add(block);
+    }
 
-    for (var i = 0; i < ids.length; i++) {
-      final block = page.getBlockById(ids[i]);
-      if (block is! TextBlockEntity) continue;
-
+    for (var i = 0; i < textBlocks.length; i++) {
+      final block = textBlocks[i];
       blockOffsets[block.id] = buffer.length;
       buffer.write(block.computeAllSegmentsText());
-      if (i < ids.length - 1) {
+      if (i < textBlocks.length - 1) {
         buffer.write('\n');
       }
     }

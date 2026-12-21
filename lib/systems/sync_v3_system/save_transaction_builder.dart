@@ -3,19 +3,17 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Save-transaction construction for sync v3: changed-field extraction
-// relative to the editor/save base (docs/contracts/sync-transactions-v3.md §5,
-// STORAGE_REDESIGN_PLAN.md §7), so only fields that actually changed receive
-// new versions; the unsaved editing branch that stays attached to its
-// original base without rebasing on remote updates (02-page-editing-and-saving.spec
-// "Unsaved editing base"); property presence (absent vs. present `null` vs.
-// deletion, §6); and copy ID assignment with typed-reference remapping
-// (§4) — arbitrary user strings are never interpreted as references.
+// Save-transaction construction for sync v3 (docs/contracts/sync-transactions-v3.md
+// §4–§6): changed-field extraction against the editor/save base, the unsaved
+// editing branch attached to its original base versions without rebasing on
+// remote updates, property presence (absent vs. present `null` vs. deleted),
+// and copy ID assignment with typed-reference remapping (arbitrary user
+// strings are never interpreted as references).
 
+import 'package:noetec/entity/json_values.dart';
 import 'package:noetec/entity/page/schema/page_block.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
-import 'package:noetec/service/json_values.dart';
 import 'package:noetec/systems/sync_v3_system/block_schema_registry.dart';
 import 'package:noetec/systems/sync_v3_system/merge_state.dart';
 
@@ -62,11 +60,11 @@ final class BlockSaveBase {
     if (block.identityConflicted) {
       throw StateError('block $blockId has an unresolved identity conflict; recover it before editing');
     }
-    List<ValueVersionId> versionsOf(ValueMergeState family, String field) {
-      if (family.headKeys.length > 1) {
+    List<ValueVersionId> versionsOf(FieldMergeState fieldState, String field) {
+      if (fieldState.headKeys.length > 1) {
         throw StateError('field $field of $blockId has an unresolved conflict; resolve it before editing');
       }
-      return [for (final headKey in family.headKeys) family.versions[headKey]!.version];
+      return [for (final headKey in fieldState.headKeys) fieldState.versions[headKey]!.version];
     }
 
     final fieldBaseVersions = <String, List<ValueVersionId>>{
@@ -78,7 +76,7 @@ final class BlockSaveBase {
       fieldBaseVersions['props.${entry.key}'] = versionsOf(entry.value, 'props.${entry.key}');
     }
 
-    Object? valueOf(ValueMergeState family) => family.headKeys.isEmpty ? null : family.versions[family.headKeys.first]!.value;
+    Object? valueOf(FieldMergeState fieldState) => fieldState.headKeys.isEmpty ? null : fieldState.versions[fieldState.headKeys.first]!.value;
     if (block.placement.headKeys.isNotEmpty && state.displayedPlacement(blockId) == null) {
       throw StateError('placement of $blockId has no displayed state; resolve the structural conflict before editing');
     }
@@ -300,11 +298,6 @@ final class UnsavedEditorBranch {
   void upsert(BlockSaveState state) {
     current.removeWhere((entry) => entry.blockId == state.blockId);
     current.add(state);
-  }
-
-  void stageDelete(DeleteIntent intent) {
-    deletes.removeWhere((entry) => entry.blockId == intent.blockId);
-    deletes.add(intent);
   }
 
   /// Builds the save transaction's changes from the original base.

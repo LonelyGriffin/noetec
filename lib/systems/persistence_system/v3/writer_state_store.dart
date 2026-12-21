@@ -17,10 +17,12 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:logging/logging.dart';
+import 'package:noetec/entity/page/schema/blob_reference.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
 import 'package:noetec/service/canonical_json.dart';
 import 'package:noetec/systems/persistence_system/v3/branch_wal_codec.dart';
 import 'package:noetec/systems/persistence_system/v3/branch_wal_record.dart';
+import 'package:noetec/systems/sync_v3_system/blob_publication.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
@@ -71,17 +73,27 @@ enum PublicationStage {
 }
 
 /// One durable outbox record: the exact transaction bytes to republish after
-/// a partial write (§9.1) plus the affected set and the recovery stage.
+/// a partial write (§9.1) plus the affected set, the recovery stage, and the
+/// durable blob sources needed before journal publication. [requiredBlobs] is
+/// empty when the transaction requires no blobs.
 final class PendingPublication {
-  PendingPublication({required this.seq, required Uint8List txBytes, required List<String> affectedBlockIds, required this.stage, required this.updatedAtMs})
-    : txBytes = Uint8List.fromList(txBytes),
-      affectedBlockIds = List.unmodifiable(affectedBlockIds);
+  PendingPublication({
+    required this.seq,
+    required Uint8List txBytes,
+    required List<String> affectedBlockIds,
+    required this.stage,
+    required this.updatedAtMs,
+    required List<RequiredBlob> requiredBlobs,
+  }) : txBytes = Uint8List.fromList(txBytes),
+       affectedBlockIds = List.unmodifiable(affectedBlockIds),
+       requiredBlobs = List.unmodifiable(requiredBlobs);
 
   final int seq;
   final Uint8List txBytes;
   final List<String> affectedBlockIds;
   final PublicationStage stage;
   final int updatedAtMs;
+  final List<RequiredBlob> requiredBlobs;
 }
 
 /// Exact bytes and affected set retained for active-segment reconstruction
@@ -163,9 +175,9 @@ final class WriterStateStore {
 
   static final Logger _log = Logger('WriterStateStore');
 
-  /// Any other schema version stops the open; writer state is never silently
-  /// migrated or discarded.
-  static const int schemaVersion = 3;
+  /// Current writer-state schema. Only this exact version is supported; any
+  /// other version is rejected without migrating or modifying writer state.
+  static const int schemaVersion = 4;
 
   static const BranchWalCodec _branchCodec = BranchWalCodec();
 
@@ -239,7 +251,8 @@ final class WriterStateStore {
           tx_bytes BLOB NOT NULL,
           affected_set TEXT NOT NULL,
           stage TEXT NOT NULL CHECK (stage IN ('recorded', 'journalPublished', 'mergeApplied')),
-          updated_at_ms INTEGER NOT NULL
+          updated_at_ms INTEGER NOT NULL,
+          required_blobs TEXT NOT NULL
         );
         -- Exact bytes of every transaction recorded in the current active
         -- segment, including fully completed ones. The outbox alone cannot
@@ -307,22 +320,44 @@ final class WriterStateStore {
       ..execute('PRAGMA synchronous = FULL;');
   }
 
-  /// Verifies the opened file really is writer state of THIS schema. Any
-  /// version mismatch (older or newer) is unusable: writer state is never
-  /// silently migrated or discarded, and a mismatched file must never be
-  /// mistaken for a usable stream position.
+  /// Verifies the opened file really is writer state of the exact supported
+  /// schema version. Unsupported versions are unusable: writer state is never
+  /// silently discarded, recreated, or migrated, and a mismatched file must
+  /// never be mistaken for a usable stream position.
+  static const Map<String, List<String>> _baseTableColumns = {
+    'meta': ['key', 'value'],
+    'own_stream': ['id', 'last_seq', 'active_segment_id', 'active_first_seq', 'active_content_hash', 'active_covered_bytes'],
+    'outbox': ['seq', 'tx_bytes', 'affected_set', 'stage', 'updated_at_ms', 'required_blobs'],
+    'active_entries': ['seq', 'tx_bytes', 'affected_set'],
+    'branches': ['branch_id', 'updated_at_ms'],
+    'branch_base': ['branch_id', 'position', 'block_id', 'payload'],
+    'branch_current': ['branch_id', 'position', 'block_id', 'payload'],
+    'branch_created': ['branch_id', 'position', 'block_id'],
+    'branch_deletes': ['branch_id', 'position', 'block_id', 'payload'],
+  };
+
   static void _checkSchema(Database db) {
     final version = db.select('PRAGMA user_version;').first.columnAt(0) as int;
     if (version != schemaVersion) {
       throw WriterStateUnusableException(
-        'writer-state schema version $version is not supported by this build (uses $schemaVersion); writer state is never silently migrated, treating it as lost',
+        'writer-state schema version $version is not supported by this build (uses $schemaVersion); writer state is never migrated, treating it as lost',
       );
     }
-    const requiredTables = ['meta', 'own_stream', 'outbox', 'active_entries', 'branches', 'branch_base', 'branch_current', 'branch_created', 'branch_deletes'];
+    _validateSchemaShape(db);
+  }
+
+  static void _validateSchemaShape(Database db) {
     final present = {for (final row in db.select("SELECT name FROM sqlite_master WHERE type = 'table'")) row['name'] as String};
-    final missing = requiredTables.where((table) => !present.contains(table)).toList();
+    final missing = _baseTableColumns.keys.where((table) => !present.contains(table)).toList();
     if (missing.isNotEmpty) {
       throw WriterStateUnusableException('writer-state database is missing required tables: $missing; treating writer state as lost');
+    }
+    for (final entry in _baseTableColumns.entries) {
+      final expected = entry.value;
+      final actual = [for (final row in db.select('PRAGMA table_info(${entry.key});')) row['name'] as String];
+      if (actual.length != expected.length || !actual.asMap().entries.every((e) => e.value == expected[e.key])) {
+        throw WriterStateUnusableException('writer-state ${entry.key} columns $actual do not match the expected schema $expected; treating writer state as lost');
+      }
     }
     final ownStreamRows = db.select('SELECT COUNT(*) AS count FROM own_stream WHERE id = 1').first['count'] as int;
     if (ownStreamRows != 1) {
@@ -338,41 +373,62 @@ final class WriterStateStore {
     }
   }
 
+  static T _read<T>(String what, T Function() read) {
+    try {
+      return read();
+    } on WriterStateUnusableException {
+      rethrow;
+    } on Object catch (error) {
+      if (error is SqliteException || error is TypeError || error is RangeError) {
+        throw WriterStateUnusableException('failed to read $what from writer state: $error');
+      }
+      rethrow;
+    }
+  }
+
   WriterIdentity get identity {
-    final values = <String, String>{for (final row in _db.select('SELECT key, value FROM meta')) row['key'] as String: row['value'] as String};
+    final values = <String, String>{for (final row in _read('meta', () => _db.select('SELECT key, value FROM meta'))) row['key'] as String: row['value'] as String};
     return WriterIdentity(
-      deviceId: values['device_id'] ?? (throw WriterStateException('writer state is missing device_id')),
-      userId: values['user_id'] ?? (throw WriterStateException('writer state is missing user_id')),
+      deviceId: values['device_id'] ?? (throw WriterStateUnusableException('writer state is missing device_id')),
+      userId: values['user_id'] ?? (throw WriterStateUnusableException('writer state is missing user_id')),
       createdAtMs: _parseMetaMillis(values['created_at_ms']),
     );
   }
 
   static int _parseMetaMillis(String? raw) {
     if (raw == null) {
-      throw WriterStateException('writer state is missing created_at_ms');
+      throw WriterStateUnusableException('writer state is missing created_at_ms');
     }
     final parsed = int.tryParse(raw);
     if (parsed == null) {
-      throw WriterStateException('writer state has a malformed created_at_ms: "$raw"');
+      throw WriterStateUnusableException('writer state has a malformed created_at_ms: "$raw"');
     }
     return parsed;
   }
 
   OwnStreamHead get ownHead {
-    final row = _db.select('SELECT * FROM own_stream WHERE id = 1').first;
-    return OwnStreamHead(
-      lastSeq: row['last_seq'] as int,
-      activeSegmentId: row['active_segment_id'] as String,
-      activeFirstSeq: row['active_first_seq'] as int,
-      activeContentHash: row['active_content_hash'] as String?,
-      activeCoveredBytes: row['active_covered_bytes'] as int,
+    final row = _read('own_stream', () => _db.select('SELECT * FROM own_stream WHERE id = 1').first);
+    return _read(
+      'own_stream',
+      () => OwnStreamHead(
+        lastSeq: row['last_seq'] as int,
+        activeSegmentId: row['active_segment_id'] as String,
+        activeFirstSeq: row['active_first_seq'] as int,
+        activeContentHash: row['active_content_hash'] as String?,
+        activeCoveredBytes: row['active_covered_bytes'] as int,
+      ),
     );
   }
 
   /// Atomically records [exactBytes], [affectedBlockIds] and the next own
   /// sequence. Identical retries are no-ops; different content for the same
   /// sequence is a fork.
-  PendingPublication beginPublication({required SyncTransaction transaction, required List<int> exactBytes, required List<String> affectedBlockIds}) {
+  PendingPublication beginPublication({
+    required SyncTransaction transaction,
+    required List<int> exactBytes,
+    required List<String> affectedBlockIds,
+    List<RequiredBlob> requiredBlobs = const [],
+  }) {
     if (exactBytes.isEmpty) {
       throw ArgumentError.value(exactBytes, 'exactBytes', 'must not be empty');
     }
@@ -388,6 +444,7 @@ final class WriterStateStore {
     }
 
     final affectedJson = utf8.decode(canonicalJson.encode([...affectedBlockIds]..sort()));
+    final blobsJson = _encodeRequiredBlobs(requiredBlobs);
     _db.execute('BEGIN IMMEDIATE');
     try {
       final existingRow = _selectOutboxRow(transaction.seq);
@@ -401,20 +458,25 @@ final class WriterStateStore {
             'seq ${transaction.seq} already has a different durable affected set; the retry would skip derived-state updates for blocks the original save covered',
           );
         }
+        final existing = _publicationFromRow(existingRow);
+        if (_encodeRequiredBlobs(existing.requiredBlobs) != blobsJson) {
+          throw WriterStateForkException('seq ${transaction.seq} already has different durable required blob sources; refusing to reuse the sequence number');
+        }
         _checkActiveEntryRetry(transaction.seq, exactBytes, affectedJson);
         _db.execute('COMMIT');
-        return _publicationFromRow(existingRow);
+        return existing;
       }
       final lastSeq = ownHead.lastSeq;
       if (transaction.seq != lastSeq + 1) {
         throw WriterStateException('seq ${transaction.seq} does not follow the last durable seq $lastSeq; seq cannot skip ahead without a durable outbox record');
       }
-      _db.execute('INSERT INTO outbox (seq, tx_bytes, affected_set, stage, updated_at_ms) VALUES (?, ?, ?, ?, ?)', [
+      _db.execute('INSERT INTO outbox (seq, tx_bytes, affected_set, stage, updated_at_ms, required_blobs) VALUES (?, ?, ?, ?, ?, ?)', [
         transaction.seq,
         Uint8List.fromList(exactBytes),
         affectedJson,
         PublicationStage.recorded.wireName,
         _nowMs(),
+        blobsJson,
       ]);
       // The exact bytes also enter the active-segment reconstruction set in
       // the same SQL transaction: a sequence advance, its outbox record, and
@@ -428,6 +490,7 @@ final class WriterStateStore {
         affectedBlockIds: [...affectedBlockIds]..sort(),
         stage: PublicationStage.recorded,
         updatedAtMs: _nowMs(),
+        requiredBlobs: requiredBlobs,
       );
     } on Object {
       _rollback();
@@ -501,7 +564,7 @@ final class WriterStateStore {
   /// All publications that are not yet fully completed, ordered by seq — the
   /// recovery set read after a restart (§12, §9.1).
   List<PendingPublication> pendingPublications() {
-    return [for (final row in _db.select('SELECT * FROM outbox ORDER BY seq ASC')) _publicationFromRow(row)];
+    return _read('outbox', () => [for (final row in _db.select('SELECT * FROM outbox ORDER BY seq ASC')) _publicationFromRow(row)]);
   }
 
   /// The exact recorded bytes and affected sets of every transaction in the
@@ -510,16 +573,19 @@ final class WriterStateStore {
   /// Entries survive their publication's completion (completion clears only
   /// the outbox) and are removed when the active segment rotates.
   List<ActiveSegmentEntry> activeSegmentEntries() {
-    return [
-      for (final row in _db.select('SELECT seq, tx_bytes, affected_set FROM active_entries ORDER BY seq ASC'))
-        ActiveSegmentEntry(seq: row['seq'] as int, txBytes: row['tx_bytes'] as Uint8List, affectedBlockIds: _affectedFromJson(row['affected_set'] as String)),
-    ];
+    return _read(
+      'active_entries',
+      () => [
+        for (final row in _db.select('SELECT seq, tx_bytes, affected_set FROM active_entries ORDER BY seq ASC'))
+          ActiveSegmentEntry(seq: row['seq'] as int, txBytes: row['tx_bytes'] as Uint8List, affectedBlockIds: _affectedFromJson(row['affected_set'] as String)),
+      ],
+    );
   }
 
   /// Replaces the WAL of one unsaved editing branch atomically. The record
   /// carries the original base versions, the current editor state,
   /// deletedProps, staged deletes, and every created block ID, so replay after
-  /// a restart is deterministic (STORAGE_REDESIGN_PLAN.md §2, §11).
+  /// a restart is deterministic (ADR-0015, sync-transactions-v3.md §12).
   void saveBranch(BranchWalRecord record) {
     _requireId(record.branchId, 'branchId');
     final basePayloads = [for (final base in record.base) _branchCodec.encodeBaseBlock(base)];
@@ -556,7 +622,7 @@ final class WriterStateStore {
   /// caller decides how to preserve or drop it — the store does not delete
   /// data it could not decode.
   BranchLoadResult loadBranches() {
-    final branchIds = [for (final row in _db.select('SELECT branch_id FROM branches ORDER BY branch_id ASC')) row['branch_id'] as String];
+    final branchIds = _read('branches', () => [for (final row in _db.select('SELECT branch_id FROM branches ORDER BY branch_id ASC')) row['branch_id'] as String]);
     final records = <BranchWalRecord>[];
     final failures = <BranchLoadFailure>[];
     for (final branchId in branchIds) {
@@ -745,13 +811,46 @@ final class WriterStateStore {
   }
 
   PendingPublication _publicationFromRow(Map<String, Object?> row) {
+    final rawBlobs = row['required_blobs'];
+    if (rawBlobs is! String) {
+      throw WriterStateUnusableException('writer-state outbox seq ${row['seq']} has missing or non-string required_blobs; writer state is corrupt');
+    }
     return PendingPublication(
       seq: row['seq'] as int,
       txBytes: row['tx_bytes'] as Uint8List,
       affectedBlockIds: _affectedFromJson(row['affected_set'] as String),
       stage: _stageFromWire(row['stage'] as String),
       updatedAtMs: row['updated_at_ms'] as int,
+      requiredBlobs: _requiredBlobsFromJson(rawBlobs),
     );
+  }
+
+  static String _encodeRequiredBlobs(List<RequiredBlob> blobs) {
+    final byIdentity = <String, RequiredBlob>{for (final blob in blobs) blob.identityKey: blob};
+    final keys = byIdentity.keys.toList()..sort();
+    return utf8.decode(
+      canonicalJson.encode([
+        for (final key in keys) {'reference': byIdentity[key]!.reference.toJson(), 'sourcePath': byIdentity[key]!.sourcePath},
+      ]),
+    );
+  }
+
+  static List<RequiredBlob> _requiredBlobsFromJson(String json) {
+    try {
+      final decoded = canonicalJson.decode(utf8.encode(json)) as List<Object?>;
+      return [for (final entry in decoded) _requiredBlobFromEntry(entry)];
+    } on Object catch (error) {
+      throw WriterStateUnusableException('writer-state outbox has malformed required_blobs: $error');
+    }
+  }
+
+  static RequiredBlob _requiredBlobFromEntry(Object? entry) {
+    final map = (entry as Map).cast<String, Object?>();
+    final sourcePath = map['sourcePath'];
+    if (sourcePath is! String) {
+      throw const FormatException('missing string sourcePath');
+    }
+    return RequiredBlob(reference: BlobReference.fromJson((map['reference'] as Map).cast<String, Object?>()), sourcePath: sourcePath);
   }
 
   static List<String> _affectedFromJson(String json) {
@@ -760,7 +859,7 @@ final class WriterStateStore {
   }
 
   static PublicationStage _stageFromWire(String wire) =>
-      PublicationStage.values.firstWhere((stage) => stage.wireName == wire, orElse: () => throw WriterStateException('unknown publication stage "$wire" in writer state'));
+      PublicationStage.values.firstWhere((stage) => stage.wireName == wire, orElse: () => throw WriterStateUnusableException('unknown publication stage "$wire" in writer state'));
 
   static bool _bytesEqual(Uint8List a, List<int> b) {
     if (a.length != b.length) return false;

@@ -3,13 +3,12 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Durable WAL record of one unsaved editing branch for the v3 writer state
-// (STORAGE_REDESIGN_PLAN.md §11, docs/decisions/0015-local-sqlite-index.md).
-// The record mirrors UnsavedEditorBranch but is immutable and order-stable, so
-// serialization (branch_wal_codec.dart) is byte-deterministic: every created
-// block ID, the original save-base versions, deletedProps, and staged deletes
-// are part of the record itself, and replay of a restored branch reproduces
-// the original session's identities and save changes.
+// Durable WAL record of one unsaved editing branch in writer state
+// (ADR-0015, docs/contracts/sync-transactions-v3.md §12).
+// Immutable and order-stable so canonical serialization
+// (branch_wal_codec.dart) is byte-deterministic: created block IDs, original
+// base versions, deletedProps, and staged deletes are all part of the record,
+// so replay reproduces the original session's identities and save changes.
 
 import 'package:noetec/systems/sync_v3_system/save_transaction_builder.dart';
 

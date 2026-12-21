@@ -3,6 +3,8 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
+import 'package:command_it/command_it.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/entity/vault.dart';
 import 'package:noetec/service/crypto_service.dart';
 import 'package:noetec/service/device_service.dart';
@@ -19,11 +21,9 @@ import 'package:path/path.dart' as p;
 
 import 'test_fakes.dart';
 
-/// A [FakeFileSystemService] with a working rename (the registry service's
-/// atomic write relies on `.tmp` → canonical renames).
+/// A [FakeFileSystemService] with injectable write failures for the
+/// failure-compensation tests.
 class UserDeviceTestFs extends FakeFileSystemService {
-  /// Test hook: when non-null, writeFile throws [StateError] for matching
-  /// paths — fault injection for the failure-compensation tests.
   bool Function(String path)? failWritesWhere;
 
   @override
@@ -33,13 +33,6 @@ class UserDeviceTestFs extends FakeFileSystemService {
       throw StateError('injected write failure for $path');
     }
     await super.writeFile(path, content);
-  }
-
-  @override
-  Future<void> renameFileOrDirectory(String oldPath, String newPath) async {
-    final content = files.remove(oldPath);
-    if (content != null) files[newPath] = content;
-    if (dirs.remove(oldPath)) dirs.add(newPath);
   }
 }
 
@@ -96,17 +89,17 @@ void disposeUserDeviceHarnesses() {
 Future<UserDeviceHarness> buildUserDeviceHarness() async {
   final fs = UserDeviceTestFs();
   final keyStore = FakeSecureKeyStore();
-  // Real `IdService` (uuid v4): the device UUID must be a 32-hex value because
+  // Real `IdServiceImpl` (uuid v4): the device UUID must be a 32-hex value because
   // `DeviceIdentity.truncatedDeviceId` is `uuid.replaceAll('-','').substring(0,8)`
   // (an HLC node id) — the shared `FakeIdService`'s `test-id-N` ids are too short.
-  final idService = IdService();
+  final idService = IdServiceImpl();
   final crypto = CryptoServiceImpl();
   final signing = RegistrySigning(crypto);
 
   final deviceService = DeviceServiceImpl(fs, idService);
   final userService = UserServiceImpl(fs, idService, crypto, keyStore);
-  final vault = VaultSystem(fs, FakeVaultRepository(), idService, deviceService, onVaultCreated: (_) async {});
-  final hlc = HlcService(vault, deviceService);
+  final vault = VaultSystem(fs, FakeRecentVaultsStore(), idService, deviceService, onVaultCreated: (_) async {});
+  final hlc = HlcServiceImpl(vault, deviceService);
   final trustStore = TrustStoreImpl(fs);
   final registry = RegistryServiceImpl(fileSystem: fs, hlcService: hlc, crypto: crypto, userService: userService, vaultSystem: vault, trustStore: trustStore);
   final onboarding = OnboardingServiceImpl(
@@ -131,7 +124,8 @@ Future<UserDeviceHarness> buildUserDeviceHarness() async {
   );
 
   // "Open" the vault the way VaultSystem does: the device is guaranteed
-  // before currentVault is set (HlcService's listener needs it).
+  // before currentVault is set (HlcServiceImpl's listener needs it).
+  await fs.createDirectory(p.join(UserDeviceHarness.root, '.noetec'));
   await deviceService.ensureDevice(UserDeviceHarness.root, UserDeviceHarness.vaultId);
   vault.currentVault.value = VaultEntity(id: UserDeviceHarness.vaultId, name: 'Vault', rootPath: UserDeviceHarness.root, createdAt: DateTime(2026));
 
@@ -157,6 +151,31 @@ Future<(UserDeviceHarness, CreateVaultResult)> buildOnboardedHarness() async {
   final h = await buildUserDeviceHarness();
   final result = await h.onboarding.createVaultOnboarding(ownerName: 'Owner', deviceName: 'First Laptop');
   return (h, result);
+}
+
+/// Runs [start] and swallows any error a [Command.runAsync] rethrows after
+/// routing it through the error filter. Callers observe the failure on the
+/// command's [Command.errors] notifier via [settleErrors].
+Future<void> runSwallow(Future<void> Function() start) async {
+  try {
+    await start();
+  } catch (_) {
+    // Expected for the error paths under test.
+  }
+}
+
+/// Waits until [command] has recorded an error on its [Command.errors]
+/// notifier (populated by a deferred `listen_it` listener). Pass [tester] in
+/// widget tests to pump fake time instead of wall-clock delays.
+Future<void> settleErrors(Command command, {WidgetTester? tester}) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 5));
+  while (command.errors.value == null && DateTime.now().isBefore(deadline)) {
+    if (tester != null) {
+      await tester.pump(const Duration(milliseconds: 2));
+    } else {
+      await Future<void>.delayed(const Duration(milliseconds: 2));
+    }
+  }
 }
 
 /// A 32-byte base64url Ed25519 public key (valid, for "add user" inputs).

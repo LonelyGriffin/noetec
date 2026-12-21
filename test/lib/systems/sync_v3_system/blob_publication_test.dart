@@ -4,12 +4,9 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Publication order for attachments (docs/contracts/sync-transactions-v3.md
-// §12, STORAGE_REDESIGN_PLAN.md §10): required blob objects are published
-// before the referencing transaction enters the journal; when any blob
-// fails, the journal step never runs and the failure carries the full
-// unpublished set. The writer-state/outbox/WAL order itself is untouched —
-// this guard sits between the durable record (step 1) and the journal
-// publication (step 3).
+// §12): required blob objects are published before the referencing transaction
+// enters the journal; when any blob fails, the failure carries the full
+// unpublished set so the journal step never runs.
 
 import 'dart:io';
 
@@ -93,7 +90,7 @@ void main() {
       expect(() => BlobPublicationCoordinator.requiredOf(tx), throwsA(isA<BlobReferenceDefectException>().having((e) => e.defects.length, 'defect count', 2)));
     });
 
-    test('a refused save never reaches publishAfterBlobs: no blobs published, no journal entry', () async {
+    test('a refused save never reaches blob publication: no blobs published', () async {
       final factory = TxFactory('11111111-2222-3333-4444-555555555555', 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');
       final tx = factory.build((changes) {
         changes.create(
@@ -110,67 +107,44 @@ void main() {
         throwsA(isA<BlobReferenceDefectException>()),
         reason: 'the save stops in requiredOf, before any publication or journal step',
       );
-      var journalRan = false;
-      await coordinator.publishAfterBlobs(required: const <RequiredBlob>[], publishJournal: () async => journalRan = true);
-      expect(journalRan, isTrue, reason: 'an empty required set is a valid no-attachment save');
+      await coordinator.publishRequired(const <RequiredBlob>[]);
       expect(await Directory(store.blobsRoot).exists(), isFalse);
     });
   });
 
-  group('publishAfterBlobs (blobs before journal)', () {
-    test('publishes every required object and only then runs the journal step', () async {
+  group('publishRequired (blobs before journal)', () {
+    test('publishes every required object before the journal step', () async {
       final bytes = List<int>.generate(3000, (i) => i % 19);
       final source = await writeSource('diagram.png', bytes);
       final reference = referenceFor(bytes, name: 'diagram.png');
       final required = [RequiredBlob(reference: reference, sourcePath: source.path)];
 
-      final order = <String>[];
-      await coordinator.publishAfterBlobs(
-        required: required,
-        publishJournal: () async {
-          order.add('journal');
-          expect(await store.hasObject(reference.hash), isTrue, reason: 'the object MUST be durable before the journal entry (§12 step 2 before step 3)');
-        },
-      );
-      order.insert(0, 'checked-after');
-      expect(order.last, 'journal');
+      await coordinator.publishRequired(required);
+      expect(await store.hasObject(reference.hash), isTrue, reason: 'the object MUST be durable before the journal entry (§12 step 2 before step 3)');
       expect(await File(store.objectPathFor(reference.hash)).readAsBytes(), bytes);
     });
 
-    test('a missing source blocks the journal step and reports the unpublished set', () async {
+    test('a missing source fails before the journal step and reports the unpublished set', () async {
       final bytes = [9, 9, 9];
       final reference = referenceFor(bytes);
-      var journalRan = false;
       await expectLater(
-        coordinator.publishAfterBlobs(
-          required: [RequiredBlob(reference: reference, sourcePath: p.join(temp.path, 'gone.bin'))],
-          publishJournal: () async => journalRan = true,
-        ),
+        coordinator.publishRequired([RequiredBlob(reference: reference, sourcePath: p.join(temp.path, 'gone.bin'))]),
         throwsA(
           isA<BlobPublicationException>()
               .having((e) => e.unpublished.length, 'unpublished count', 1)
               .having((e) => e.unpublished.single.identityKey, 'unpublished identity', reference.identityKey),
         ),
       );
-      expect(journalRan, isFalse, reason: 'a transaction with an unpublished object MUST NOT enter the journal');
       expect(await store.hasObject(reference.hash), isFalse);
     });
 
-    test('bytes that changed after staging block the journal: the honest identity wins', () async {
+    test('bytes that changed after staging fail the publication: the honest identity wins', () async {
       final original = List<int>.generate(500, (i) => i % 5);
       final source = await writeSource('photo.png', original);
       final staged = referenceFor(original, name: 'photo.png');
       await source.writeAsBytes([255, ...original], flush: true); // the file changed after staging
 
-      var journalRan = false;
-      await expectLater(
-        coordinator.publishAfterBlobs(
-          required: [RequiredBlob(reference: staged, sourcePath: source.path)],
-          publishJournal: () async => journalRan = true,
-        ),
-        throwsA(isA<BlobPublicationException>()),
-      );
-      expect(journalRan, isFalse);
+      await expectLater(coordinator.publishRequired([RequiredBlob(reference: staged, sourcePath: source.path)]), throwsA(isA<BlobPublicationException>()));
       expect(await store.hasObject(staged.hash), isFalse);
       // The new bytes exist under their own identity.
       final republished = await store.publishFile(source.path);
@@ -182,12 +156,7 @@ void main() {
       final source = await writeSource('same.png', bytes);
       final reference = referenceFor(bytes);
       await coordinator.publishRequired([RequiredBlob(reference: reference, sourcePath: source.path), RequiredBlob(reference: reference, sourcePath: source.path)]);
-      var journalRan = false;
-      await coordinator.publishAfterBlobs(
-        required: [RequiredBlob(reference: reference, sourcePath: source.path)],
-        publishJournal: () async => journalRan = true,
-      );
-      expect(journalRan, isTrue);
+      await coordinator.publishRequired([RequiredBlob(reference: reference, sourcePath: source.path)]);
       expect(await store.hasObject(reference.hash), isTrue);
     });
   });

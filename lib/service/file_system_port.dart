@@ -3,8 +3,6 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-import 'dart:async';
-
 final class FileEntry {
   final String name;
   final String path;
@@ -25,6 +23,4 @@ abstract interface class IFileSystemService {
   Future<void> deleteFile(String path);
   Future<void> deleteDirectory(String path);
   Future<void> renameFileOrDirectory(String oldPath, String newPath);
-  Stream<FileEntry> watchDirectory(String path, {Duration pollInterval = const Duration(seconds: 5)});
-  Future<void> appendToFile(String path, String content);
 }

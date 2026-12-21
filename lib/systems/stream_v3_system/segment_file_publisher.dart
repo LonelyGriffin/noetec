@@ -3,28 +3,19 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// dart:io implementation of [SegmentPublisher] (docs/contracts/sync-transactions-v3.md
-// §9.1): segment bytes are written to a temp file in the TARGET'S OWN
-// DIRECTORY — never a shared temp dir, so the final rename stays on one
-// filesystem — flushed, and then renamed over the target. The rename is
-// atomic where the OS/filesystem supports replacing an existing file
-// (POSIX rename(2); Windows MoveFileExW with replace, verified in this
-// environment). There is deliberately NO swap/delete fallback: if rename
-// cannot replace the target on some platform, publishAtomic FAILS and the
-// owner recovers from the durable outbox (§9.1) — the old/new guarantee is
-// never traded away for a best-effort move that would leave the target
-// path missing or non-atomic.
+// dart:io implementation of [SegmentPublisher] (sync-transactions-v3.md §9.1).
+// Segment bytes are written to a flushed temp file in the target's own
+// directory (same filesystem) and atomically renamed over the target (POSIX
+// rename(2), Windows MoveFileExW with replace). There is NO swap/delete
+// fallback: if atomic replace fails, the publish fails and the owner recovers
+// from the durable outbox rather than leaving a missing or partial target.
 //
 // Failure model: the target is either the previous complete file or the new
-// complete file — never missing, truncated, or partially written. A
-// non-file target (e.g. a directory at the segment path) is rejected before
-// the rename without moving or deleting anything. On any error the temp
-// file is removed. Note: directory fsync is not performed, so this does not
-// claim power-loss durability beyond what the platform's rename provides;
-// the authoritative recovery source is the durable outbox, not the shared
-// file. Sweeping leftover temp files at startup is stage 4 work (sync
-// pipeline) and is intentionally not implemented here. All paths are built
-// with package:path (no separator concatenation).
+// complete file. Non-file targets are rejected before rename; temp files are
+// removed on error. Directory fsync is not performed — the durable outbox,
+// not the shared file, is the authoritative recovery source. Startup sweeps
+// leftover `.tmp-*` artifacts via SyncAreaWatcher.sweepPublisherTempArtifacts.
+// Paths are built with package:path.
 
 import 'dart:io';
 
@@ -43,7 +34,6 @@ final class IoSegmentPublisher implements SegmentPublisher {
     final tempPath = p.join(directory, '$baseName.tmp-${DateTime.now().microsecondsSinceEpoch}-$pid-${_counter++}');
     final temp = File(tempPath);
 
-    // Write + flush the complete content before the target is touched.
     try {
       final sink = temp.openWrite();
       try {
@@ -65,13 +55,9 @@ final class IoSegmentPublisher implements SegmentPublisher {
       throw FileSystemException('refusing to publish over a non-file target', path);
     }
 
-    // Install: same-directory rename, replacing an existing file atomically
-    // where the platform supports it. Windows may transiently deny the
-    // replace while antivirus/indexer handles the fresh temp file (errno 5/32
-    // observed in this environment): a short bounded retry keeps the atomic
-    // old/new guarantee without falling back to a non-atomic swap — after the
-    // retries the error propagates and the owner recovers from the durable
-    // outbox (§9.1), exactly as on any other publish failure.
+    // Windows antivirus/indexer handles can transiently deny replacing a
+    // fresh file (errno 5/32); bounded retry preserves atomic replace without
+    // a non-atomic swap fallback.
     for (var attempt = 0; ; attempt++) {
       try {
         await temp.rename(path);

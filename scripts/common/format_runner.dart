@@ -11,7 +11,7 @@ import 'run_process.dart';
 /// `dart format .` walks every directory under the repo root, including nested
 /// workspaces with unrelated `.dart` files. Formatting those can rewrite other
 /// workspaces, so we scope it to the project's source directories.
-const sourceDirectories = ['lib', 'test', 'integration_test', 'scripts'];
+const sourceDirectories = ['lib', 'test', 'integration_test', 'scripts', 'tool'];
 
 Future<bool> applyFormatting() => runProcess('dart', ['format', ...sourceDirectories], failMessage: 'Formatting failed.', successMessage: 'Formatting complete.');
 

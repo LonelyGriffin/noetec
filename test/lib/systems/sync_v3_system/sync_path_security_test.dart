@@ -14,7 +14,7 @@ import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/systems/sync_v3_system/sync_transport.dart';
 import 'package:path/path.dart' as p;
 
-import 'sync_v3_stage4_harness.dart';
+import '../../../helpers/journal_test_vault.dart';
 
 void main() {
   test('StreamId rejects backslash, colon, and control characters', () {

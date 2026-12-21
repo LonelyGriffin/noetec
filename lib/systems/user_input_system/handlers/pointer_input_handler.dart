@@ -17,12 +17,12 @@ class PointerInputHandler {
   }
 
   void handleTextClick(String pageId, String blockId, int segmentIndex, int offset) {
-    _pageSystem.selection.handleClick(blockId, segmentIndex, offset);
+    _pageSystem.selection.handleClick(blockId, segmentIndex, offset, pageId: pageId);
     _ime.syncImeState(pageId);
   }
 
   void handleShiftClick(String pageId, String blockId, int segmentIndex, int offset) {
-    final page = _pageSystem.getActivePage();
+    final page = _pageSystem.openPages[pageId];
     if (page == null) return;
 
     final anchor = _textAnchor(page.selection.value);
@@ -35,17 +35,18 @@ class PointerInputHandler {
       extentBlockId: blockId,
       extentSegmentIndex: segmentIndex,
       extentOffset: offset,
+      pageId: pageId,
     );
 
     _ime.syncImeState(pageId);
   }
 
   void handleDragStart(String pageId, String blockId, int segmentIndex, int offset) {
-    _pageSystem.selection.handleClick(blockId, segmentIndex, offset);
+    _pageSystem.selection.handleClick(blockId, segmentIndex, offset, pageId: pageId);
   }
 
   void handleDragUpdate(String pageId, String blockId, int segmentIndex, int offset) {
-    final page = _pageSystem.getActivePage();
+    final page = _pageSystem.openPages[pageId];
     if (page == null) return;
 
     final anchor = _textAnchor(page.selection.value);
@@ -58,6 +59,7 @@ class PointerInputHandler {
       extentBlockId: blockId,
       extentSegmentIndex: segmentIndex,
       extentOffset: offset,
+      pageId: pageId,
     );
   }
 

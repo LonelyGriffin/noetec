@@ -13,7 +13,7 @@ import 'per_vault_lock.dart';
 
 /// The trust-store identifier of the vault owner key.
 ///
-/// The owner key is the vault trust root (docs/archive/contracts/sync-security-v2.md
+/// The owner key is the vault trust root (docs/contracts/sync-security-v3.md
 /// §2): it is established locally at vault creation or through a trusted
 /// invitation when a user joins, and it is vault-scoped local state that
 /// MUST NOT be synced.
@@ -32,7 +32,7 @@ final class TrustUntrusted extends TrustDecision {
 }
 
 /// The observed [key] equals the stored key: the key verifies normally
-/// (§5.2 rule 2).
+/// (sync-security-v3 §2, §5).
 final class TrustVerified extends TrustDecision {
   const TrustVerified({required this.key});
 
@@ -43,7 +43,7 @@ final class TrustVerified extends TrustDecision {
 /// observed (file-replacement attack, or a device/user that lost its key).
 /// The stored key stays authoritative, the mismatch MUST be reported to the
 /// user with both keys, and only [ITrustStore.confirmKey] may adopt
-/// [observedKey] (§5.2 rule 3, §9).
+/// [observedKey] (sync-security-v3 §2, §9).
 final class TrustSubstituted extends TrustDecision {
   const TrustSubstituted({required this.storedKey, required this.observedKey});
 
@@ -68,17 +68,17 @@ abstract interface class ITrustStore {
 
   /// Establishes [publicKeyBase64Url] as the trusted key for [identifier]
   /// when no key is pinned yet — the trusted-invitation binding
-  /// (sync-security-v2 §2, §3.2 step 2: the participant establishes the
+  /// (sync-security-v3 §2, §3.2 step 2: the participant establishes the
   /// vault/owner binding locally, NOT from sync contents).
   ///
   /// Idempotent when the same key is already pinned. Throws [StateError]
   /// when a *different* key is already pinned: key substitution keeps the
-  /// stored key authoritative and requires an explicit [confirmKey] (§5.2
-  /// rule 3).
+  /// stored key authoritative and requires an explicit [confirmKey]
+  /// (sync-security-v3 §2).
   Future<void> establishKey(String vaultRootPath, String identifier, String publicKeyBase64Url);
 
   /// Adopts [publicKeyBase64Url] as the trusted key for [identifier] after
-  /// the user confirmed a key substitution (§5.2 rule 3).
+  /// the user confirmed a key substitution (sync-security-v3 §2).
   ///
   /// Throws [ArgumentError] if [identifier] was never pinned.
   Future<void> confirmKey(String vaultRootPath, String identifier, String publicKeyBase64Url);
@@ -95,7 +95,7 @@ abstract interface class ITrustStore {
   /// Removes locally established trust for the vault.
   Future<void> reset(String vaultRootPath);
 
-  /// The currently pinned keys, for diagnostics (UI: NOET-33).
+  /// The currently pinned keys, for diagnostics.
   Future<Map<String, String>> pinnedKeys(String vaultRootPath);
 }
 
@@ -107,7 +107,7 @@ class TrustStoreImpl implements ITrustStore {
   final PerVaultLock _lock = PerVaultLock();
 
   /// `.noetec/trusted_keys.json` — deliberately outside the syncable
-  /// `.sync/` area (§5.1).
+  /// `.sync/` area (sync-security-v3 §2).
   String _storePath(String vaultRootPath) => p.join(vaultRootPath, '.noetec', 'trusted_keys.json');
 
   @override
@@ -138,9 +138,7 @@ class TrustStoreImpl implements ITrustStore {
       return; // idempotent re-establishment of the same trusted binding
     }
     if (stored != null) {
-      throw StateError(
-        'a different key is already trusted for $identifier; the stored key stays authoritative until the user confirms a substitution (sync-security-v2 §5.2 rule 3)',
-      );
+      throw StateError('a different key is already trusted for $identifier; the stored key stays authoritative until the user confirms a substitution (sync-security-v3 §2)');
     }
     store[identifier] = publicKeyBase64Url;
     await _saveStore(vaultRootPath, store);
@@ -192,7 +190,7 @@ class TrustStoreImpl implements ITrustStore {
   });
 
   /// Reads and decodes `trusted_keys.json`; a missing file yields an empty
-  /// store (§8.4). A malformed file (not a JSON object, or entries that are
+  /// store. A malformed file (not a JSON object, or entries that are
   /// not string→string pairs) throws [FormatException] rather than being
   /// silently re-armed — a silently reset store would re-trust an attacker's
   /// first observation.
@@ -219,6 +217,21 @@ class TrustStoreImpl implements ITrustStore {
     if (!await _fileSystem.directoryExists(noetecDir)) {
       await _fileSystem.createDirectory(noetecDir);
     }
-    await _fileSystem.writeFile(_storePath(vaultRootPath), jsonEncode(store));
+    final path = _storePath(vaultRootPath);
+    final tmp = '$path.tmp';
+    await _fileSystem.writeFile(tmp, jsonEncode(store));
+    try {
+      await _fileSystem.renameFileOrDirectory(tmp, path);
+    } on Object catch (error) {
+      _logger.warning('Failed to publish trust store $path', error);
+      try {
+        if (await _fileSystem.fileExists(tmp)) {
+          await _fileSystem.deleteFile(tmp);
+        }
+      } on Object catch (cleanupError) {
+        _logger.warning('Failed to remove temporary trust store $tmp', cleanupError);
+      }
+      rethrow;
+    }
   }
 }

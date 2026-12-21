@@ -13,15 +13,49 @@ import 'package:noetec/systems/user_device_system/user_device_controller.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
 import 'package:watch_it/watch_it.dart';
 
-/// The settings panel: vault switching plus the user & device management UI
-/// (NOET-33).
+/// The settings panel: vault switching plus the user & device management UI.
 ///
 /// The panel is a pure view over [UserDeviceController]: it watches the
 /// [UserDeviceController.state] notifier and routes user actions through the
 /// controller's commands. The identity seed is shown only on explicit user
 /// action and never stored in widget state or the controller.
-class SettingsPanel extends WatchingWidget {
+class SettingsPanel extends WatchingStatefulWidget {
   const SettingsPanel({super.key});
+
+  @override
+  State<SettingsPanel> createState() => _SettingsPanelState();
+}
+
+class _SettingsPanelState extends State<SettingsPanel> {
+  late final VaultSystem _vaultSystem;
+  bool _refreshScheduled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _vaultSystem = di<VaultSystem>();
+    _vaultSystem.currentVault.addListener(_scheduleRefresh);
+    _scheduleRefresh();
+  }
+
+  @override
+  void dispose() {
+    _vaultSystem.currentVault.removeListener(_scheduleRefresh);
+    super.dispose();
+  }
+
+  void _scheduleRefresh() {
+    if (_refreshScheduled) return;
+    _refreshScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshScheduled = false;
+      if (!mounted) return;
+      final controller = di<UserDeviceController>();
+      if (controller.state.value == null && !controller.refreshCommand.isRunning.value) {
+        controller.refreshCommand.run();
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -29,12 +63,6 @@ class SettingsPanel extends WatchingWidget {
     final snapshot = watchValue<UserDeviceController, UserDeviceSnapshot?>((c) => c.state);
 
     _registerErrorHandlers(context, controller);
-
-    // Populate the snapshot the first time the panel is built (and again
-    // after a vault change, which resets [snapshot] to null).
-    if (snapshot == null) {
-      controller.refreshCommand.run();
-    }
 
     return Padding(
       padding: const EdgeInsets.all(16),
@@ -96,7 +124,7 @@ class SettingsPanel extends WatchingWidget {
   }
 }
 
-/// A one-time display of the 24-word recovery seed (ADR-0007 §2).
+/// A one-time display of the 24-word recovery seed (sync-security-v3 §3.3).
 ///
 /// Shared by the "show seed on demand" action and the one-time backup shown
 /// after a fresh identity is created. The seed is only ever passed in by the
@@ -137,7 +165,7 @@ class SeedRevealDialog extends StatelessWidget {
 }
 
 /// The "Your identity" area, shown only while the open vault has no local
-/// identity (the operator is `null`). Under sync-security-v2 §2/§3.1 the
+/// identity (the operator is `null`). Under sync-security-v3 §2/§3.1 the
 /// owner is established when the vault is created, so a vault without an
 /// established owner is not a reachable state and no "become the owner"
 /// bootstrap affordance exists. The identity actions offered here:
@@ -288,7 +316,7 @@ class _RestoreSeedDialogState extends State<_RestoreSeedDialog> {
   }
 }
 
-/// The "join via invitation" dialog (sync-security-v2 §3.2 steps 2–3/5, the
+/// The "join via invitation" dialog (sync-security-v3 §3.2 steps 2–3/5, the
 /// participant side). Collects the invitation payload received out-of-band
 /// from the owner and the participant's display name, runs
 /// [UserDeviceController.joinInvitationCommand], and reveals the resulting
@@ -366,7 +394,7 @@ class _JoinInvitationDialogState extends State<_JoinInvitationDialog> {
   }
 }
 
-/// The owner-side confirmation dialog (sync-security-v2 §3.2 step 4): the
+/// The owner-side confirmation dialog (sync-security-v3 §3.2 step 4): the
 /// owner pastes the participant's join request; the controller verifies the
 /// pending invitation, the secret, and the key-possession proof before the
 /// service publishes the signed authorization.
@@ -454,7 +482,7 @@ class _InvitationTile extends StatelessWidget {
   }
 }
 
-/// A one-time display of the participant's join request (sync-security-v2
+/// A one-time display of the participant's join request (sync-security-v3
 /// §3.2 step 3: the vault-specific public key plus the proof of possession)
 /// for out-of-band delivery back to the owner. Shown immediately and never
 /// stored.
@@ -554,12 +582,18 @@ class _DeviceSection extends WatchingWidget {
   }
 
   void _showSeed(BuildContext context) async {
-    final seed = await controller.showSeed();
-    if (seed == null || !context.mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => SeedRevealDialog(seed: seed),
-    );
+    try {
+      final seed = await controller.showSeed();
+      if (seed == null || !context.mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => SeedRevealDialog(seed: seed),
+      );
+    } on Object catch (error) {
+      if (!context.mounted) return;
+      final message = error is UserDeviceError ? error.message : 'Could not load the recovery seed.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 }
 
@@ -928,7 +962,7 @@ class _KeyRow extends StatelessWidget {
   }
 }
 
-/// The "invite a user" dialog (sync-security-v2 §3.2 step 1): the owner
+/// The "invite a user" dialog (sync-security-v3 §3.2 step 1): the owner
 /// creates an individual invitation for one participant. The invitation is
 /// returned for out-of-band delivery to the participant (copy/paste or any
 /// other channel — §3.2 leaves the transport implementation-defined); it
@@ -1007,7 +1041,7 @@ class _InviteUserDialogState extends State<_InviteUserDialog> {
 }
 
 /// A one-time display of a created invitation's payload for out-of-band
-/// delivery to the participant (sync-security-v2 §3.2; the transport is
+/// delivery to the participant (sync-security-v3 §3.2; the transport is
 /// implementation-defined — copying to the clipboard is offered, no QR is
 /// imposed). The payload is only ever passed in by the caller and never
 /// stored in the widget tree or the controller's state.
@@ -1062,7 +1096,18 @@ class _DeviceRenameDialogState extends State<_DeviceRenameDialog> {
   late final TextEditingController _controller = TextEditingController(text: widget.currentName);
 
   @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_onTextChanged);
+  }
+
+  void _onTextChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    _controller.removeListener(_onTextChanged);
     _controller.dispose();
     super.dispose();
   }

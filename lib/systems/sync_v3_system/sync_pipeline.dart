@@ -4,8 +4,8 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // The sync v3 pipeline: one ordinary synchronization round
-// (docs/contracts/sync-transactions-v3.md §10–§11, sync-security-v3 §9,
-// STORAGE_REDESIGN_PLAN.md этап 4). The round exchanges stream heads with
+// (docs/contracts/sync-transactions-v3.md §10–§11, sync-security-v3 §9).
+// The round exchanges stream heads with
 // one peer through a [SyncTransport], transfers the missing segment files,
 // verifies every byte before it influences anything (segments: §9.2), and
 // classifies the verified set through the SINGLE VerifiedStreamReader — the
@@ -125,7 +125,7 @@ class SyncPipeline {
     VerifiedRegistries? registries,
     SyncRegistriesProvider? registriesProvider,
     SegmentCodec? segmentCodec,
-    SyncV3MergeEngine? mergeEngine,
+    MergeEngine? mergeEngine,
     HlcDriftMonitor? driftMonitor,
     VerifiedStreamReader? streamReader,
     BlobStore? blobStore,
@@ -134,7 +134,7 @@ class SyncPipeline {
        _staticRegistries = registries,
        _registriesProvider = registriesProvider,
        _segmentCodec = segmentCodec ?? const SegmentCodec(),
-       _mergeEngine = mergeEngine ?? SyncV3MergeEngine(),
+       _mergeEngine = mergeEngine ?? MergeEngine(),
        _driftMonitor = driftMonitor ?? HlcDriftMonitor(ownStreamId: ownStreamId),
        _reader = streamReader ?? const VerifiedStreamReader(),
        _blobStore = blobStore {
@@ -163,7 +163,7 @@ class SyncPipeline {
   final Set<String> _driftReported = {};
 
   final SegmentCodec _segmentCodec;
-  final SyncV3MergeEngine _mergeEngine;
+  final MergeEngine _mergeEngine;
   final HlcDriftMonitor _driftMonitor;
 
   /// The single stream reader: growth, spanning finalization, twins, stale,
@@ -192,7 +192,7 @@ class SyncPipeline {
   /// has not verified yet into [state]/[tracker], and reports. Safe to call
   /// repeatedly (idempotent deliveries are no-ops) and safe to call with a
   /// fully empty local state (bootstrap).
-  Future<SyncRoundResult> syncOnce(MergeState state, StreamPositionTracker tracker) async {
+  Future<SyncRoundResult> runRound(MergeState state, StreamPositionTracker tracker) async {
     final failures = <SyncFailure>[];
     final summaries = <StreamSyncSummary>[];
     final appliedTransactions = <SyncTransaction>[];

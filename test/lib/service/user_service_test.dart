@@ -64,7 +64,8 @@ void main() {
       // The seed round-trips back to 32 bytes.
       final seedB64 = await keyStore.readIdentitySeed(vaultId);
       expect(seedB64, isNotNull);
-      final padded = seedB64!.padRight((seedB64.length + 3) ~/ 4 * 4, '=');
+      expect(await keyStore.readSeedVaultBinding(seedB64!), vaultId);
+      final padded = seedB64.padRight((seedB64.length + 3) ~/ 4 * 4, '=');
       expect(base64Url.decode(padded).length, 32);
     });
 
@@ -99,6 +100,20 @@ void main() {
 
     test('restoreIdentity rejects an invalid mnemonic', () async {
       expect(() => service.restoreIdentity(vaultRoot, vaultId, 'not a valid mnemonic at all'), throwsArgumentError);
+    });
+
+    test('persistIdentity writes and reads the reverse binding through the typed seed-binding API', () async {
+      final tracking = _TrackingSecureKeyStore();
+      final service = UserServiceImpl(fs, FakeIdService(), CryptoServiceImpl(), tracking);
+
+      final created = await service.createIdentity(vaultRoot, vaultId);
+      expect(tracking.boundSeeds, hasLength(1));
+      expect(tracking.legacySeedKeyWrites, 1, reason: 'only the vault-scoped seed slot uses storeIdentitySeed');
+
+      final otherFs = FakeFileSystemService();
+      final other = UserServiceImpl(otherFs, FakeIdService(), CryptoServiceImpl(), tracking);
+      await expectLater(other.restoreIdentity(p.join('other-vault'), 'vault-2', created.mnemonic), throwsStateError);
+      expect(tracking.bindingReads, greaterThan(0));
     });
 
     group('vault-scoped user keys (no key reuse between vaults) —', () {
@@ -139,4 +154,28 @@ void main() {
       });
     });
   });
+}
+
+class _TrackingSecureKeyStore extends InMemorySecureKeyStore {
+  final Set<String> boundSeeds = {};
+  int legacySeedKeyWrites = 0;
+  int bindingReads = 0;
+
+  @override
+  Future<void> storeIdentitySeed(String vaultId, String seedBase64Url) async {
+    legacySeedKeyWrites++;
+    await super.storeIdentitySeed(vaultId, seedBase64Url);
+  }
+
+  @override
+  Future<void> storeSeedVaultBinding(String seedBase64Url, String vaultId) async {
+    boundSeeds.add(seedBase64Url);
+    await super.storeSeedVaultBinding(seedBase64Url, vaultId);
+  }
+
+  @override
+  Future<String?> readSeedVaultBinding(String seedBase64Url) async {
+    bindingReads++;
+    return super.readSeedVaultBinding(seedBase64Url);
+  }
 }

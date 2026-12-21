@@ -10,7 +10,7 @@ import 'package:noetec/entity/sync_tx/transaction.dart';
 import 'package:noetec/entity/vault.dart';
 import 'package:noetec/systems/index_system/index_models.dart';
 import 'package:noetec/systems/sync_v3_system/merge_state.dart';
-import 'package:noetec/systems/sync_v3_system/sync_v3_watcher.dart';
+import 'package:noetec/systems/sync_v3_system/sync_area_watcher.dart';
 
 abstract interface class StorageVaultLifecycle {
   Stream<VaultEntity> get vaultCreated;
@@ -23,7 +23,7 @@ abstract interface class StorageIndex {
   bool get isBound;
   Future<void> get ready;
   String? get storageIndexError;
-  Stream<SyncFileEvent> get journalEvents;
+  Stream<SyncFileEvent> get syncAreaEvents;
   Future<void> openForVault(String vaultRoot);
   Future<List<IndexStreamPosition>> positions();
   Future<MergeState?> loadMergeStateCache();

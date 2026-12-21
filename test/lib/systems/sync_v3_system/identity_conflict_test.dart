@@ -22,10 +22,10 @@ import 'package:noetec/systems/sync_v3_system/save_transaction_builder.dart';
 import 'sync_v3_harness.dart';
 
 void main() {
-  late SyncV3MergeEngine engine;
+  late MergeEngine engine;
 
   setUp(() {
-    engine = SyncV3MergeEngine();
+    engine = MergeEngine();
   });
 
   String snapshotOf(MergeState state) => writeStrictJsonString(state.canonicalSnapshot());

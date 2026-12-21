@@ -253,7 +253,7 @@ void main() {
     test('refuses to replace a pinned key (substitution requires an explicit confirm)', () async {
       await store.establishKey(vaultRoot, userA, keyA);
 
-      // §5.2 rule 3: the stored key stays authoritative.
+      // sync-security-v3 §2: the stored key stays authoritative.
       await expectLater(store.establishKey(vaultRoot, userA, keyAAlt), throwsStateError);
       expect(await store.pinnedKeys(vaultRoot), {userA: keyA});
 
@@ -272,9 +272,6 @@ void main() {
 
   group('TrustStoreImpl — concurrent observations (per-vault lock) —', () {
     test('concurrent first observations on one vault do not establish trust and do not race', () async {
-      // A file system that yields to the event loop inside readFile/writeFile,
-      // so the read-modify-write cycles interleave. Whatever the decisions, no
-      // sync observation may pin a key or write the store.
       final concurrentFs = _YieldingFileSystemService();
       final concurrentStore = TrustStoreImpl(concurrentFs);
 
@@ -284,11 +281,70 @@ void main() {
         concurrentStore.observeKey(vaultRoot, userA, keyAAlt),
       ]);
 
-      // Contract: sync-security-v3 §2 — concurrent first observations
-      // from sync establish nothing (no TOFU pinning, no store write).
       expect(decisions, everyElement(isA<TrustUntrusted>()));
       expect(await concurrentStore.pinnedKeys(vaultRoot), isEmpty);
       expect(concurrentFs.files, isEmpty);
+    });
+  });
+
+  group('TrustStoreImpl — atomic writes —', () {
+    test('writes through a sibling .tmp file and renames it into place', () async {
+      await store.establishKey(vaultRoot, deviceA, keyA);
+
+      expect(fs.files[storePath], jsonEncode({deviceA: keyA}));
+      expect(fs.files.containsKey('$storePath.tmp'), isFalse);
+    });
+
+    test('a failed temp write preserves the known-good store byte-for-byte', () async {
+      final atomicFs = _YieldingFileSystemService();
+      final atomicStore = TrustStoreImpl(atomicFs);
+      await atomicStore.establishKey(vaultRoot, deviceA, keyA);
+      final knownGood = atomicFs.files[storePath];
+
+      atomicFs.failWritesWhere = (path) => path == '$storePath.tmp';
+      await expectLater(atomicStore.establishKey(vaultRoot, deviceB, keyB), throwsA(isA<StateError>()));
+
+      expect(atomicFs.files[storePath], knownGood);
+      expect(atomicFs.files.containsKey('$storePath.tmp'), isFalse);
+      expect(await atomicStore.pinnedKeys(vaultRoot), {deviceA: keyA});
+    });
+
+    test('a failed rename preserves the known-good store and releases the lock for retry', () async {
+      final atomicFs = _YieldingFileSystemService();
+      final atomicStore = TrustStoreImpl(atomicFs);
+      await atomicStore.establishKey(vaultRoot, deviceA, keyA);
+      final knownGood = atomicFs.files[storePath];
+
+      atomicFs.failRenames = true;
+      await expectLater(atomicStore.establishKey(vaultRoot, deviceB, keyB), throwsA(isA<StateError>()));
+
+      expect(atomicFs.files[storePath], knownGood);
+      expect(atomicFs.files.containsKey('$storePath.tmp'), isFalse);
+      expect(await atomicStore.pinnedKeys(vaultRoot), {deviceA: keyA});
+
+      atomicFs.failRenames = false;
+      await atomicStore.establishKey(vaultRoot, deviceB, keyB);
+      expect(await atomicStore.pinnedKeys(vaultRoot), {deviceA: keyA, deviceB: keyB});
+    });
+
+    test('concurrent key establishments on a yielding filesystem do not lose keys or expose partial JSON', () async {
+      final concurrentFs = _YieldingFileSystemService();
+      final concurrentStore = TrustStoreImpl(concurrentFs);
+      await concurrentStore.establishKey(vaultRoot, deviceA, keyA);
+
+      concurrentFs.renameGate = Completer<void>();
+      final pending = concurrentStore.establishKey(vaultRoot, deviceB, keyB);
+      await concurrentFs.renameStarted.future;
+
+      expect(jsonDecode(concurrentFs.files[storePath]!), {deviceA: keyA});
+      concurrentFs.renameGate!.complete();
+      await pending;
+
+      await Future.wait([concurrentStore.establishKey(vaultRoot, userA, keyAAlt), concurrentStore.confirmKey(vaultRoot, deviceA, keyAAlt)]);
+
+      final persisted = jsonDecode(concurrentFs.files[storePath]!) as Map<String, dynamic>;
+      expect(persisted, {deviceA: keyAAlt, deviceB: keyB, userA: keyAAlt});
+      expect(concurrentFs.files.containsKey('$storePath.tmp'), isFalse);
     });
   });
 }
@@ -310,6 +366,11 @@ class _YieldingFileSystemService implements IFileSystemService {
   final Map<String, String> files = {};
   final Set<String> dirs = {};
 
+  bool Function(String path)? failWritesWhere;
+  bool failRenames = false;
+  Completer<void>? renameGate;
+  Completer<void> renameStarted = Completer<void>();
+
   Future<void> _yield() => Future<void>.delayed(Duration.zero);
 
   @override
@@ -318,19 +379,18 @@ class _YieldingFileSystemService implements IFileSystemService {
   @override
   Future<String> readFile(String path) async {
     await _yield();
-    return files[path] ?? '';
+    final content = files[path];
+    if (content == null) throw StateError('missing file $path');
+    return content;
   }
 
   @override
   Future<void> writeFile(String path, String content) async {
     await _yield();
+    if (failWritesWhere?.call(path) ?? false) {
+      throw StateError('injected write failure for $path');
+    }
     files[path] = content;
-  }
-
-  @override
-  Future<void> appendToFile(String path, String content) async {
-    await _yield();
-    files[path] = (files[path] ?? '') + content;
   }
 
   @override
@@ -356,8 +416,13 @@ class _YieldingFileSystemService implements IFileSystemService {
   Future<List<FileEntry>> listDirectory(String path) async => [];
 
   @override
-  Future<void> renameFileOrDirectory(String oldPath, String newPath) async {}
-
-  @override
-  Stream<FileEntry> watchDirectory(String path, {Duration pollInterval = const Duration(seconds: 5)}) => const Stream.empty();
+  Future<void> renameFileOrDirectory(String oldPath, String newPath) async {
+    await _yield();
+    if (!renameStarted.isCompleted) renameStarted.complete();
+    await renameGate?.future;
+    if (failRenames) throw StateError('injected rename failure for $oldPath');
+    final content = files.remove(oldPath);
+    if (content == null) throw StateError('missing rename source $oldPath');
+    files[newPath] = content;
+  }
 }

@@ -10,17 +10,16 @@ import 'package:cryptography/cryptography.dart';
 
 /// Encodes [bytes] as base64url (RFC 4648 §5) **without** `=` padding.
 ///
-/// docs/archive/contracts/sync-security.md §2.1: public keys, signatures, and all other wire values
-/// are base64url with no padding.
+/// docs/contracts/sync-security-v3.md §2: public keys and signatures are
+/// base64url with no padding.
 String base64UrlEncodeNoPad(List<int> bytes) => base64Url.encode(Uint8List.fromList(bytes)).replaceAll('=', '');
 
 /// Decodes a base64 or base64url encoded value to bytes.
 ///
 /// Accepts both base64url (RFC 4648 §5, `-`/`_`, with or without `=` padding)
-/// and standard base64 (RFC 4648 §4, `+`/`/`, `=` padding) so that legacy
-/// `device.json` values (padded standard base64) can still be read — see
-/// docs/archive/contracts/sync-security.md §2.1 "Encoding migration". Throws [FormatException] if the
-/// input is not valid base64.
+/// and standard base64 (RFC 4648 §4, `+`/`/`, `=` padding) so legacy padded
+/// values can still be read (docs/contracts/sync-security-v3.md §2). Throws
+/// [FormatException] if the input is not valid base64.
 List<int> base64UrlDecode(String value) {
   final normalized = value.trim().replaceAll('-', '+').replaceAll('_', '/');
   final padCount = (4 - normalized.length % 4) % 4;
@@ -28,20 +27,12 @@ List<int> base64UrlDecode(String value) {
   return base64Decode(padded);
 }
 
-/// Re-encodes a base64 (standard or base64url, padded or not) value as
-/// base64url **without** padding (RFC 4648 §5).
-///
-/// Used to normalize legacy `device.json` `public_key` values — written in
-/// padded standard base64 by pre-Phase-1 versions — before they are stored on
-/// the first entry's `pubKey` (docs/archive/contracts/sync-security.md §2.1 "Encoding migration"). A
-/// value already in base64url no-pad form is returned unchanged.
-String normalizeToBase64Url(String value) => base64UrlEncodeNoPad(base64UrlDecode(value));
-
 /// A derived Ed25519 identity key pair.
 ///
 /// [publicKeyBase64Url] is base64url (RFC 4648 §5, no padding) — the form
-/// required by docs/archive/contracts/sync-security.md §2.1. [privateKeyBase64Url] is the 32-byte
-/// Ed25519 secret seed, base64url, and must be kept only in secure storage.
+/// required by docs/contracts/sync-security-v3.md §2. [privateKeyBase64Url] is
+/// the 32-byte Ed25519 secret seed, base64url, and must be kept only in secure
+/// storage.
 final class IdentityKeyPair {
   const IdentityKeyPair({required this.publicKeyBase64Url, required this.privateKeyBase64Url});
 

@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Plain data of the rebuildable derived index (STORAGE_REDESIGN_PLAN.md §11,
+// Plain data of the rebuildable derived index (ADR-0015,
 // docs/decisions/0015-local-sqlite-index.md). Everything here is sendable
 // across isolates and free of sqlite3 or Flutter imports: the SQLite store
 // (index_store.dart) turns these rows into tables, the indexer
@@ -42,7 +42,7 @@ final class IndexBlock {
   final String? orderKey;
 
   /// The displayed placement version — the merge-state provenance of the
-  /// displayed structure (§7).
+  /// displayed structure (sync-transactions-v3 §7).
   final String? placementVersion;
 
   /// The transaction that created the block (canonical ID).
@@ -73,7 +73,7 @@ final class IndexProperty {
 
 /// One typed reference occurrence from [sourceBlockId] to [target]. A
 /// reference renders the target block's home content; it never becomes a
-/// second structural parent (STORAGE_REDESIGN_PLAN.md §5).
+/// second structural parent (ADR-0011).
 final class IndexReference {
   IndexReference({required this.sourceBlockId, required this.target, required this.kind, required this.ordinal});
 
@@ -106,7 +106,7 @@ final class IndexConflict {
   final String detailJson;
 }
 
-/// The permanent deletion record of one block (§4, §13).
+/// The permanent deletion record of one block (sync-transactions-v3 §4, §13).
 final class IndexTombstone {
   IndexTombstone({required this.blockId, required this.deleteVersion, required this.baseJson, required this.retired});
 
@@ -116,8 +116,8 @@ final class IndexTombstone {
   final bool retired;
 }
 
-/// One blob reference with its local availability (content-addressed-blobs
-/// v1 §5: a missing object is a waiting state, never an error).
+/// One blob reference with its local availability (content-addressed-blobs-v1
+/// §5: a missing object is a waiting state, never an error).
 final class IndexBlob {
   IndexBlob({required this.hash, required this.blockId, required this.size, required this.mime, required this.name, required this.available});
 
@@ -156,7 +156,7 @@ final class IndexSegment {
   final int coveredBytes;
 }
 
-/// A cached remote verification position (§10). Losing these rows with the
+/// A cached remote verification position (sync-transactions-v3 §10). Losing these rows with the
 /// index is the accepted rollback risk; the owner's own writer state lives
 /// in `.noetec/state.sqlite` and is never stored here. The head is stored as
 /// its verified content identity — never a raw file digest.
@@ -187,10 +187,10 @@ final class IndexStreamPosition {
   final bool suspended;
 }
 
-/// A view-specific placement of one block (STORAGE_REDESIGN_PLAN.md §5
-/// invariant 9: placement belongs to the `(viewId, blockId)` context).
-/// The current convention stores these as `props.viewPlacement:<viewId>`
-/// JSON values; the indexer extracts them into this table.
+/// A view-specific placement of one block (ADR-0011: placement belongs to
+/// the `(viewId, blockId)` context). The current convention stores these as
+/// `props.viewPlacement:<viewId>` JSON values; the indexer extracts them
+/// into this table.
 final class IndexViewPlacement {
   IndexViewPlacement({required this.viewId, required this.blockId, required this.dataJson});
 
@@ -339,8 +339,7 @@ String? calendarDateOfProperty(String key, Object? value) {
 
 /// A computed block query (vision: query blocks, filtered live views).
 /// Results are computed from the index on every call — query results are
-/// NEVER materialized into the block tree (STORAGE_REDESIGN_PLAN.md §5
-/// invariant 8).
+/// NEVER materialized into the block tree (ADR-0011).
 final class BlockQuery {
   const BlockQuery({this.type, this.props = const {}, this.text, this.limit = 200});
 
@@ -350,8 +349,8 @@ final class BlockQuery {
   /// Equality filters on typed property values.
   final Map<String, Object?> props;
 
-  /// Free-text filter over the block's extracted text (FTS when available,
-  /// LIKE otherwise).
+  /// Free-text filter over the block's extracted text (case-sensitive LIKE
+  /// substring).
   final String? text;
 
   final int limit;
@@ -408,7 +407,7 @@ final class CalendarEntry {
 
 /// One occurrence resolved from a ref/query block: the home block a reader
 /// should render. Occurrences are computed from the index and lead to the
-/// home block; nothing is written back into the tree (§5 invariants 5–8).
+/// home block; nothing is written back into the tree (ADR-0011).
 final class Occurrence {
   Occurrence({required this.homeBlockId, required this.homePageId, required this.homeType});
 
@@ -425,6 +424,9 @@ final class IndexRebuildSummary {
   final int appliedTransactions;
   final int pendingTransactions;
   final List<String> rejections;
+
+  /// Block rows written by this operation: all blocks of the snapshot for a
+  /// full rebuild, or the affected block set for an incremental apply.
   final int blockCount;
   final int indexedAtMs;
 }

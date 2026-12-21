@@ -46,7 +46,7 @@ enum InvitationStatus { pending, used, cancelled }
 /// `.noetec/` (outside the synced `.sync/` area) and never travels through
 /// the shared folder — the out-of-band [secret] is the only part that leaves
 /// the owner's device, embedded in the invitation payload
-/// (docs/archive/contracts/sync-security-v2.md §3.2: representation and transport are
+/// (docs/contracts/sync-security-v3.md §3.2: representation and transport are
 /// implementation-defined).
 final class StoredInvitation {
   const StoredInvitation({required this.id, required this.participantName, required this.secret, required this.status, required this.createdAtMs, this.resolvedAtMs});
@@ -110,7 +110,7 @@ final class StoredInvitation {
 
 /// Local persistence for the owner's invitations (`.noetec/invitations.json`).
 ///
-/// Serves sync-security-v2 §3.2: "a used or cancelled invitation MUST NOT
+/// Serves sync-security-v3 §3.2: "a used or cancelled invitation MUST NOT
 /// authorize another enrollment". The canonical enforcement lives here, on
 /// the owner's device: [requirePending] and [markResolved] re-check the
 /// status under the per-vault lock, so a concurrent confirmation cannot
@@ -173,7 +173,7 @@ class InvitationStore {
     if (invitation.status != InvitationStatus.pending) {
       throw InvitationStoreError(
         InvitationStoreErrorReason.notPending,
-        'invitation $id is ${invitation.status.name}; a used or cancelled invitation MUST NOT authorize another enrollment (sync-security-v2 §3.2)',
+        'invitation $id is ${invitation.status.name}; a used or cancelled invitation MUST NOT authorize another enrollment (sync-security-v3 §3.2)',
       );
     }
     return invitation;

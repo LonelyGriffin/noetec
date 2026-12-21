@@ -52,7 +52,7 @@ enum OnboardingErrorReason {
   /// The operation is owner-only and the local user is not the owner.
   notOwner,
 
-  /// A different owner key is already trusted for this vault (§5.2 rule 3).
+  /// A different owner key is already trusted for this vault (sync-security-v3 §2).
   ownerKeyConflict,
 
   /// No trust store is configured on this device.
@@ -78,8 +78,7 @@ enum OnboardingErrorReason {
 ///
 /// Extends [StateError] (with the internal detail as the message) so existing
 /// `on StateError` handling keeps working; the detail may embed ids/paths and
-/// is for logs only — the UI maps [reason] to a short, non-sensitive message
-/// (NOET-33).
+/// is for logs only — the UI maps [reason] to a short, non-sensitive message.
 final class OnboardingError extends StateError {
   OnboardingError(this.reason, [String? detail]) : super(detail ?? reason.name);
 
@@ -89,7 +88,7 @@ final class OnboardingError extends StateError {
 /// The outcome of [IOnboardingService.createVaultOnboarding]: the created
 /// owner identity, the 24-word BIP39 backup of the identity seed (shown once,
 /// ADR-0007 §2), the local device, and the two registry files the flow wrote
-/// (sync-security-v2 §3.1: vault creation establishes the owner user, its
+/// (sync-security-v3 §3.1: vault creation establishes the owner user, its
 /// vault-specific key, and the owner's initial active device as signed
 /// bootstrap state).
 final class CreateVaultResult {
@@ -136,7 +135,7 @@ final class RestoreResult {
 }
 
 /// An individual invitation the owner created for one participant
-/// (sync-security-v2 §3.2 step 1).
+/// (sync-security-v3 §3.2 step 1).
 final class OwnerInvitation {
   const OwnerInvitation({required this.id, required this.participantName, required this.payload});
 
@@ -179,16 +178,16 @@ final class ParticipantJoinResult {
 }
 
 /// Orchestrates the user/device onboarding flows on top of the building
-/// blocks: [IUserService] (identity + seed, NOET-26), [IRegistryService]
-/// (registry files, NOET-29), [IDeviceService] (local device), and the
-/// key/secret stores they use (NOET-32).
+/// blocks: [IUserService] (identity + seed), [IRegistryService] (registry
+/// files), [IDeviceService] (local device), and the key/secret stores they
+/// use.
 ///
 /// All flows are offline (no server) and operate on the currently open vault
 /// ([VaultSystem.currentVault]); they throw [OnboardingError] (typed
 /// [OnboardingErrorReason]) when no vault is open or a flow precondition
 /// fails.
 ///
-/// Flows (docs/archive/contracts/sync-security-v2.md §3, ADR-0007/ADR-0010):
+/// Flows (docs/contracts/sync-security-v3.md §3, ADR-0007/ADR-0010):
 /// - [createVaultOnboarding] — vault creation: generate the owner identity +
 ///   the first device, write `users.json` (owner record, owner-signed) and
 ///   `devices/<ownerId>.json` (first device record, user-signed), and return
@@ -245,7 +244,18 @@ abstract interface class IOnboardingService {
   /// the derived key (§3.3: recovery binds a device of an **authorized**
   /// user); otherwise throws [OnboardingError] before any state is written.
   /// The identity **key** is deterministic; `restoreFromSeed` resolves the
-  /// `userId` from the user's `users.json` record by public key.
+  /// `userId` from the user's `users.json` record by public key. Refuses
+  /// ([OnboardingErrorReason.deviceAlreadyHasIdentity]) when this device
+  /// already holds a different identity.
+  ///
+  /// Failure semantics: when a step after [IUserService.restoreIdentity]
+  /// fails (e.g. a secure-storage read, signing, or the device registry
+  /// write), the flow restores the device registry file to its pre-restore
+  /// bytes (or removes it when absent before) and — only when this device had
+  /// no identity before the call — removes the restored identity and its
+  /// secure-storage secrets including the reverse seed→vault binding. A
+  /// pre-existing identity is never deleted by compensation. Cleanup failures
+  /// are logged, not propagated, and the ORIGINAL error is rethrown.
   Future<RestoreResult> restoreFromSeed({required String mnemonic, String? deviceName});
 
   /// Creates an individual invitation for one participant (owner only,
@@ -427,7 +437,7 @@ class OnboardingServiceImpl implements IOnboardingService {
       // and metadata only — devices carry no key material (§2).
       final deviceRegistry = await _registry.addDevice(deviceId: device.uuid, name: deviceName ?? device.name);
 
-      // Local trust root (sync-security-v3 §2, §5.2): the creator pins the
+      // Local trust root (sync-security-v3 §2, §5): the creator pins the
       // owner key it just derived. Sync v3 rounds fail closed without it.
       await trustStore.establishKey(root, kVaultOwnerKeyId, created.identity.publicKey);
 
@@ -478,7 +488,7 @@ class OnboardingServiceImpl implements IOnboardingService {
     if (keyStore != null) {
       await _runCleanup('delete the identity seed', () => keyStore.deleteIdentitySeed(vaultId));
       if (seed != null) {
-        await _runCleanup('delete the reverse seed binding', () => keyStore.deleteIdentitySeed(seed));
+        await _runCleanup('delete the reverse seed binding', () => keyStore.deleteSeedVaultBinding(seed));
       }
       await _runCleanup('delete the identity private key', () => keyStore.deleteIdentityPrivateKey(vaultId));
     }
@@ -555,7 +565,7 @@ class OnboardingServiceImpl implements IOnboardingService {
     if (existingUsers == null) {
       throw OnboardingError(
         OnboardingErrorReason.usersRegistryMissing,
-        'this vault has no users.json; a recovery seed only restores a device of an authorized user (sync-security-v2 §3.3)',
+        'this vault has no users.json; a recovery seed only restores a device of an authorized user (sync-security-v3 §3.3)',
       );
     }
     String? resolvedUserId;
@@ -573,17 +583,30 @@ class OnboardingServiceImpl implements IOnboardingService {
       );
     }
 
+    final existing = await _userService.loadIdentity(root);
+    if (existing != null && existing.publicKey != derived.publicKeyBase64Url) {
+      throw OnboardingError(OnboardingErrorReason.deviceAlreadyHasIdentity, 'this device already has identity ${existing.userId}; refusing to overwrite it with $resolvedUserId');
+    }
+
     final device = await _deviceService.ensureDevice(root, vault.id);
+    final deviceRegistryPath = p.join(root, '.sync', 'devices', '$resolvedUserId.json');
+    final deviceRegistrySnapshot = await _readFileOrNull(deviceRegistryPath);
 
-    final identity = await _userService.restoreIdentity(root, vault.id, mnemonic, userId: resolvedUserId);
+    try {
+      final identity = await _userService.restoreIdentity(root, vault.id, mnemonic, userId: resolvedUserId);
 
-    // Bind the local device: the user signs a fresh record for this device
-    // (addDevice keeps addedAt when re-binding an existing one).
-    await _ensureSyncDirectories(root);
-    final deviceRegistry = await _registry.addDevice(deviceId: device.uuid, name: deviceName ?? device.name);
+      await _ensureSyncDirectories(root);
+      final deviceRegistry = await _registry.addDevice(deviceId: device.uuid, name: deviceName ?? device.name);
 
-    _log.info('Restored identity ${identity.userId} and bound device ${device.uuid}');
-    return RestoreResult(identity: identity, deviceRegistry: deviceRegistry, device: device);
+      _log.info('Restored identity ${identity.userId} and bound device ${device.uuid}');
+      return RestoreResult(identity: identity, deviceRegistry: deviceRegistry, device: device);
+    } catch (error, stackTrace) {
+      if (existing == null) {
+        await _rollbackCreatedIdentity(root, vault.id);
+      }
+      await _rollbackDeviceRegistryFile(deviceRegistryPath, deviceRegistrySnapshot);
+      Error.throwWithStackTrace(error, stackTrace);
+    }
   }
 
   // --- Flow 3b: trusted invitation lifecycle (§3.2) ---------------------------
@@ -609,7 +632,7 @@ class OnboardingServiceImpl implements IOnboardingService {
     await _invitations.insertPending(root, id: id, participantName: name, secret: secret, createdAtMs: DateTime.now().millisecondsSinceEpoch);
 
     _log.info('Created invitation $id for $name');
-    return OwnerInvitation(id: id, participantName: name, payload: base64UrlEncodeNoPad(utf8.encode(jsonEncode({...unsigned, 'sig': signed}))));
+    return OwnerInvitation(id: id, participantName: name, payload: base64UrlEncodeNoPad(canonicalJson.encode({...unsigned, 'sig': signed})));
   }
 
   @override
@@ -651,7 +674,7 @@ class OnboardingServiceImpl implements IOnboardingService {
     }
     final pinned = (await trustStore.pinnedKeys(root))[kVaultOwnerKeyId];
     if (pinned != null && pinned != wire.ownerKey) {
-      // §5.2 rule 3: the stored key stays authoritative; a conflicting
+      // sync-security-v3 §2: the stored key stays authoritative; a conflicting
       // invitation is a substitution attempt, not a silent re-bind.
       throw OnboardingError(OnboardingErrorReason.ownerKeyConflict, 'a different owner key is already trusted for this vault');
     }
@@ -710,7 +733,7 @@ class OnboardingServiceImpl implements IOnboardingService {
       return ParticipantJoinResult(
         identity: created.identity,
         device: device,
-        requestPayload: base64UrlEncodeNoPad(utf8.encode(jsonEncode({...requestUnsigned, 'sig': requestSignature}))),
+        requestPayload: base64UrlEncodeNoPad(canonicalJson.encode({...requestUnsigned, 'sig': requestSignature})),
       );
     } catch (error, stackTrace) {
       // Roll back exactly what this join created: the participant identity +
@@ -826,7 +849,7 @@ class OnboardingServiceImpl implements IOnboardingService {
   Map<String, dynamic> _decodeWireMap(String payload, String what) {
     final Map<String, dynamic> map;
     try {
-      final decoded = jsonDecode(utf8.decode(base64UrlDecode(payload.trim())));
+      final decoded = canonicalJson.decode(base64UrlDecode(payload.trim()));
       if (decoded is! Map || decoded.keys.any((key) => key is! String)) {
         throw const FormatException('payload is not a JSON object');
       }

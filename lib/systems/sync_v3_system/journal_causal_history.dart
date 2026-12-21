@@ -28,21 +28,93 @@ final class JournalCausalHistory {
   final ICryptoService crypto;
   final SyncRegistriesProvider? registries;
   final JournalSegmentLoader _loader;
+  final MergeEngine _engine = MergeEngine();
   final Map<String, SyncTransaction> _transactions = {};
 
   int segmentsRead = 0;
   int transactionsRead = 0;
 
   Future<void> ensure(MergeState state, ApplyResult pending) async {
+    final staging = state.clone();
+    final visiting = <String>{};
     for (final id in pending.missingTransactions) {
-      final tx = await _load(id);
-      _recordSummary(state, tx);
+      await _ensureTransaction(staging, id, visiting);
     }
     for (final ref in pending.missingVersions) {
-      final tx = await _load(ref.version.transactionId);
-      _recordSummary(state, tx);
-      _recordVersion(state, ref, tx);
+      await _ensureVersion(staging, ref, visiting);
     }
+    state.adoptHydrated(staging);
+  }
+
+  Future<void> _ensureTransaction(MergeState staging, TransactionId id, Set<String> visiting) async {
+    final key = id.canonical;
+    if (staging.transactions.containsKey(key)) return;
+
+    final tx = await _load(id);
+    // A compact warm-cache state already reflects transactions up to the
+    // restored stream frontier; re-applying them would be a stream regression
+    // and could collide with existing blocks. Only their summaries and
+    // requested historical version metadata need to be re-attached.
+    if (staging.appliedStreamHead(tx.streamId.canonical) >= tx.seq) {
+      final missingBlocks = tx.changes.map((c) => c.blockId).where((blockId) => !staging.blocks.containsKey(blockId)).toSet();
+      if (missingBlocks.isNotEmpty) {
+        throw StateError('compact state is missing blocks $missingBlocks of ${id.canonical}');
+      }
+      _recordSummary(staging, tx);
+      return;
+    }
+
+    if (!visiting.add(key)) {
+      throw StateError('causal parent cycle detected at $key');
+    }
+    try {
+      var result = _engine.apply(staging, tx);
+      while (result.status == ApplyStatus.pending) {
+        if (result.missingTransactions.isEmpty && result.missingVersions.isEmpty) {
+          throw StateError('journal transaction $key cannot be applied: ${result.reason}');
+        }
+        final txCountBefore = staging.transactions.length;
+        var addedVersion = false;
+        for (final parent in result.missingTransactions) {
+          await _ensureTransaction(staging, parent, visiting);
+        }
+        for (final ref in result.missingVersions) {
+          if (_hasVersion(staging, ref)) continue;
+          await _ensureVersion(staging, ref, visiting);
+          addedVersion = true;
+        }
+        if (staging.transactions.length == txCountBefore && !addedVersion) {
+          throw StateError('causal hydration made no progress for $key: ${result.reason}');
+        }
+        result = _engine.apply(staging, tx);
+      }
+      if (!result.merged) {
+        throw StateError('journal transaction $key cannot be applied (${result.status.name}): ${result.reason}');
+      }
+    } finally {
+      visiting.remove(key);
+    }
+  }
+
+  Future<void> _ensureVersion(MergeState staging, CausalVersionRef ref, Set<String> visiting) async {
+    final tx = await _load(ref.version.transactionId);
+    await _ensureTransaction(staging, tx.txId, visiting);
+    _recordVersion(staging, ref, tx);
+    if (!_hasVersion(staging, ref)) {
+      throw StateError('causal version ${ref.version.canonical} for ${ref.blockId}.${ref.field} cannot be hydrated from ${tx.txId.canonical}');
+    }
+  }
+
+  bool _hasVersion(MergeState state, CausalVersionRef ref) {
+    final block = state.blocks[ref.blockId];
+    if (block == null) return false;
+    final fieldState = switch (ref.field) {
+      'type' => block.type,
+      'content' => block.content,
+      'placement' => block.placement,
+      _ => block.props[ref.field.substring('props.'.length)],
+    };
+    return fieldState?.contains(ref.version) ?? false;
   }
 
   void _recordSummary(MergeState state, SyncTransaction tx) {
@@ -54,7 +126,7 @@ final class JournalCausalHistory {
         hlcKey: tx.hlcKey,
         parents: tx.parents,
         changeCount: tx.changes.length,
-        contentHash: SyncV3MergeEngine.contentHashOf(tx),
+        contentHash: MergeEngine.contentHashOf(tx),
       ),
     );
   }
@@ -114,8 +186,14 @@ final class JournalCausalHistory {
     FieldMergePolicy policy;
     switch (change) {
       case CreateBlockChange():
+        if (ref.field.startsWith('props.') && !(change.props?.containsKey(ref.field.substring('props.'.length)) ?? false)) {
+          return;
+        }
         base = const [];
-        policy = FieldMergePolicy.conflict;
+        policy = switch (ref.field) {
+          'type' || 'content' || 'placement' => FieldMergePolicy.conflict,
+          _ => state.schemas.policyFor(ref.field),
+        };
         value = switch (ref.field) {
           'type' => change.type,
           'content' => change.content,
@@ -138,17 +216,17 @@ final class JournalCausalHistory {
         return;
     }
 
-    final family = switch (ref.field) {
+    final fieldState = switch (ref.field) {
       'type' => block.type,
       'content' => block.content,
       'placement' => block.placement,
       _ => block.prop(ref.field.substring('props.'.length)),
     };
-    if (family.contains(version)) return;
+    if (fieldState.contains(version)) return;
     if (ref.field == 'placement') {
-      family.versions[key] = FieldVersionRecord(version: version, value: value, base: base, policy: policy);
+      fieldState.versions[key] = FieldVersionRecord(version: version, value: value, base: base, policy: policy);
     } else {
-      family.historical[key] = HistoricalVersionRecord(version: version, base: base, policy: policy);
+      fieldState.historical[key] = HistoricalVersionRecord(version: version, base: base, policy: policy);
     }
   }
 }

@@ -29,11 +29,11 @@ final class RecordMergeDecision {
   final String key;
 
   /// How the record was resolved: `lww` (the later HLC won) or `lww-tie`
-  /// (identical HLC stamps, broken by canonical JSON, §3.7).
+  /// (identical HLC stamps, broken by canonical JSON).
   final String strategy;
 
   /// `true` when an identical-HLC tie was broken deterministically by
-  /// `canonicalJson` (§3.7) — always reported.
+  /// `canonicalJson` — always reported.
   final bool tieBreak;
 
   /// Which side the winning record came from (a side label).
@@ -56,7 +56,8 @@ final class RegistryMergeResult<T extends RegistryRecord> {
   const RegistryMergeResult({required this.merged, required this.decisions});
 
   /// The merged records (one per unique key, deterministic sorted order).
-  /// Tombstoned records are kept — `removedAt` is part of the state (§3.6).
+  /// Tombstoned records are kept — `removedAt` is part of the state
+  /// (sync-security-v3 §5, §7).
   final List<T> merged;
 
   /// The decisions for records where two or more sides changed the record
@@ -66,7 +67,7 @@ final class RegistryMergeResult<T extends RegistryRecord> {
 }
 
 /// N-way, last-write-wins **per record** registry merge
-/// (docs/archive/contracts/sync-security.md §3.7, ADR-0007 §5).
+/// (docs/contracts/sync-security-v3.md §7).
 ///
 /// Given the base (common ancestor, or the last known-good revision) and the
 /// candidate sides, each record (keyed by `userId`/`deviceId`) resolves to
@@ -78,7 +79,7 @@ final class RegistryMergeResult<T extends RegistryRecord> {
 ///   so it beats an older live record, and a newer live record beats a
 ///   tombstone);
 /// - identical HLC stamps → broken **deterministically** by the canonical JSON
-///   of the unsigned wire form (§3.7) — a content-based (not side-based)
+///   of the unsigned wire form — a content-based (not side-based)
 ///   comparison — and reported.
 ///
 /// Because the winner is a pure function of the multiset of candidate
@@ -132,7 +133,7 @@ final class RegistryReconciler {
 
   /// Picks the winning candidate: the latest [RegistryRecord.changeHlc]; on
   /// an identical stamp, the lexicographically smaller canonical JSON of the
-  /// unsigned wire form (deterministic, content-based, §3.7).
+  /// unsigned wire form (deterministic, content-based).
   (T, String) _argmax<T extends RegistryRecord>(List<(T, String)> candidates) {
     var best = candidates.first;
     for (final candidate in candidates.skip(1)) {

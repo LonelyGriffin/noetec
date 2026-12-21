@@ -35,7 +35,7 @@ const _reader = VerifiedStreamReader();
 SyncTransaction _tx(int seq, {String variant = 'tx'}) => SyncTransaction(
   streamId: _streamId,
   seq: seq,
-  hlcKey: '${1700000000000 + seq}-000$seq-a1b2c3d4',
+  hlcKey: '${1700000000000 + seq}-${seq.toRadixString(16).padLeft(4, '0')}-a1b2c3d4',
   parents: [for (var p = 1; p < seq; p++) TransactionId(_streamId, p)],
   changes: [
     CreateBlockChange(
@@ -365,7 +365,7 @@ void main() {
     // The incremental path applied exactly the new transactions; both
     // converge on the identical merge-state (§1).
     final incrementalState = MergeState();
-    final engine = SyncV3MergeEngine();
+    final engine = MergeEngine();
     for (final tx in [...r1.newTransactions, ...r2.newTransactions]) {
       expect(engine.apply(incrementalState, tx).status, ApplyStatus.applied);
     }

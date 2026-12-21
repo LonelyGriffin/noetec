@@ -9,6 +9,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:noetec/entity/hlc.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
 import 'package:noetec/entity/sync_tx/transaction_codec.dart';
@@ -362,5 +363,123 @@ void main() {
   test('canonical encoding is deterministic', () {
     final tx = sampleTransaction();
     expect(codec.encode(tx), codec.encode(tx));
+  });
+
+  group('strict null members and canonical scalar forms —', () {
+    const stream = 'aaaaaaaa-0000-4000-8000-000000000001--00000000-1111-4000-8000-000000000001';
+
+    Map<String, Object?> createEnvelope(Map<String, Object?> change, {String hlc = '1000-0000-a1b2c3d4', String txId = '$stream#1'}) => {
+      'format': 'noetec.transaction',
+      'version': 3,
+      'stream': stream,
+      'seq': 1,
+      'txId': txId,
+      'hlc': hlc,
+      'parents': <String>[],
+      'changes': [
+        {'kind': 'create', 'block': 'b1', 'type': 'paragraph', 'parent': null, 'order': 'n', ...change},
+      ],
+    };
+
+    test('create with explicit "content": null decodes without TypeError and treats content as absent', () {
+      final decoded = codec.decode(writeStrictJson(createEnvelope({'content': null})));
+      final create = decoded.changes.single as CreateBlockChange;
+      expect(create.content, isNull);
+      expect(create.toJson().containsKey('content'), isFalse);
+    });
+
+    test('explicit "props": null is rejected instead of silently losing member presence on re-encode', () {
+      expect(() => codec.decode(writeStrictJson(createEnvelope({'props': null}))), throwsA(isA<TransactionFormatException>()));
+    });
+
+    test('non-canonical TransactionId and ValueVersionId strings (+1, leading zeros, hex, negative) are rejected', () {
+      expect(() => TransactionId.parse('$stream#+1'), throwsFormatException);
+      expect(() => TransactionId.parse('$stream#01'), throwsFormatException);
+      expect(() => TransactionId.parse('$stream#0x10'), throwsFormatException);
+      expect(() => TransactionId.parse('$stream# 1'), throwsFormatException);
+      expect(() => TransactionId.parse('$stream#-1'), throwsFormatException);
+      expect(() => ValueVersionId.parse('$stream#1/+1'), throwsFormatException);
+      expect(() => ValueVersionId.parse('$stream#1/00'), throwsFormatException);
+      expect(() => ValueVersionId.parse('$stream#1/-0'), throwsFormatException);
+      expect(() => ValueVersionId.parse('$stream#1/0x1'), throwsFormatException);
+
+      expect(() => codec.decode(writeStrictJson(createEnvelope(const {}, txId: '$stream#01'))), throwsA(isA<TransactionFormatException>()));
+      expect(
+        () => codec.decode(
+          writeStrictJson({
+            ...createEnvelope(const {}),
+            'changes': [
+              {
+                'kind': 'delete',
+                'block': 'b1',
+                'base': ['$stream#+1/0'],
+                'version': '$stream#1/0',
+              },
+            ],
+          }),
+        ),
+        throwsA(isA<TransactionFormatException>()),
+      );
+      expect(
+        () => codec.decode(
+          writeStrictJson({
+            ...createEnvelope(const {}),
+            'changes': [
+              {'kind': 'delete', 'block': 'b1', 'base': <String>[], 'version': '$stream#1/+0'},
+            ],
+          }),
+        ),
+        throwsA(isA<TransactionFormatException>()),
+      );
+      expect(
+        () => codec.decode(
+          writeStrictJson({
+            ...createEnvelope(const {}),
+            'parents': ['$stream#01'],
+          }),
+        ),
+        throwsA(isA<TransactionFormatException>()),
+      );
+    });
+
+    test('non-canonical HLC keys (+1, leading zeros, counter > ffff, negative, uppercase) are rejected', () {
+      for (final badHlc in [
+        '+1000-0000-a1b2c3d4',
+        '01000-0000-a1b2c3d4',
+        '-1-0000-a1b2c3d4',
+        '1000-+1-a1b2c3d4',
+        '1000--1-a1b2c3d4',
+        '1000-0x0001-a1b2c3d4',
+        '1000-00001-a1b2c3d4',
+        '1000-10000-a1b2c3d4',
+        '1000-000A-a1b2c3d4',
+      ]) {
+        expect(() => Hlc.fromKey(badHlc), throwsFormatException, reason: badHlc);
+        expect(() => codec.decode(writeStrictJson(createEnvelope(const {}, hlc: badHlc))), throwsA(isA<TransactionFormatException>()), reason: badHlc);
+      }
+    });
+
+    test('ResolveStructureChange enforces outcome invariants at runtime', () {
+      final version = ValueVersionId.parse('$stream#1/0');
+      expect(
+        () => ResolveStructureChange(blockId: 'b1', base: const [], version: version),
+        throwsArgumentError,
+        reason: 'neither a placement nor acceptDelete',
+      );
+      expect(
+        () => ResolveStructureChange(blockId: 'b1', base: const [], version: version, parentId: 'p1'),
+        throwsArgumentError,
+        reason: 'a resolved placement requires an orderKey',
+      );
+      expect(
+        () => ResolveStructureChange(blockId: 'b1', base: const [], version: version, acceptDelete: true, orderKey: 'n'),
+        throwsArgumentError,
+        reason: 'acceptDelete cannot carry a placement',
+      );
+      expect(() => ResolveStructureChange(blockId: 'b1', base: const [], version: version, acceptDelete: true, parentId: 'p1'), throwsArgumentError);
+      expect(() => ResolveStructureChange(blockId: 'b1', base: const [], version: version, parentId: 'p1', orderKey: 'Bad-Key'), throwsFormatException);
+      expect(ResolveStructureChange(blockId: 'b1', base: const [], version: version, parentId: null, orderKey: 'n').acceptDelete, isFalse);
+      expect(ResolveStructureChange(blockId: 'b1', base: const [], version: version, acceptDelete: true).acceptDelete, isTrue);
+    });
   });
 }

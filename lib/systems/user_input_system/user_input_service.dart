@@ -3,6 +3,8 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:noetec/systems/page_system/page_system.dart';
@@ -13,16 +15,19 @@ import 'package:noetec/systems/user_input_system/handlers/keyboard_input_handler
 import 'package:noetec/systems/user_input_system/handlers/pointer_input_handler.dart';
 
 class UserInputService {
+  final PageSystem _pageSystem;
   final ImeInputHandler _ime = ImeInputHandler();
   final PointerInputHandler _pointer = PointerInputHandler();
   final ClipboardInputHandler _clipboard = ClipboardInputHandler();
   final KeyboardInputHandler _keyboard = KeyboardInputHandler();
+  StreamSubscription<String>? _pageClosedSub;
 
-  UserInputService(PageSystem pageSystem, PersistenceSystem persistence) {
-    _ime.init(pageSystem);
-    _clipboard.init(pageSystem, _ime);
-    _pointer.init(pageSystem, _ime);
-    _keyboard.init(pageSystem, persistence, _ime, _clipboard);
+  UserInputService(this._pageSystem, PersistenceSystem persistence) {
+    _ime.init(_pageSystem);
+    _clipboard.init(_pageSystem, _ime);
+    _pointer.init(_pageSystem, _ime);
+    _keyboard.init(_pageSystem, persistence, _ime, _clipboard);
+    _pageClosedSub = _pageSystem.pageClosed.listen(_ime.clearPage);
   }
 
   VoidCallback? get onPlatformImeUpdateNeeded => _ime.onPlatformImeUpdateNeeded;
@@ -30,6 +35,8 @@ class UserInputService {
   set onPlatformImeUpdateNeeded(VoidCallback? cb) => _ime.onPlatformImeUpdateNeeded = cb;
 
   ValueNotifier<TextEditingValue> getImeState(String pageId) => _ime.getImeState(pageId);
+
+  void syncImeState(String pageId) => _ime.syncImeState(pageId);
 
   bool get ctrlPressed => _keyboard.ctrlPressed;
   bool get shiftPressed => _keyboard.shiftPressed;
@@ -58,11 +65,27 @@ class UserInputService {
 
   void handleKeyUp(KeyUpEvent event) => _keyboard.handleKeyUp(event);
 
-  void handleSelectAll() => _clipboard.handleSelectAll();
+  void setImeConnectionActive(String pageId, bool active) => _ime.deltaClientAttached = active;
 
-  void handleCopy() => _clipboard.handleCopy();
+  void handleFocusLost(String pageId) {
+    _ime.deltaClientAttached = false;
+    if (_pageSystem.openPages.containsKey(pageId)) {
+      _ime.syncImeState(pageId);
+    }
+  }
 
-  void handleCut() => _clipboard.handleCut();
+  void clearImeState(String pageId) => _ime.clearPage(pageId);
 
-  void handlePaste() => _clipboard.handlePaste();
+  void dispose() {
+    _pageClosedSub?.cancel();
+    _ime.dispose();
+  }
+
+  void handleSelectAll({String? pageId}) => _clipboard.handleSelectAll(pageId: pageId);
+
+  void handleCopy({String? pageId}) => _clipboard.handleCopy(pageId: pageId);
+
+  void handleCut({String? pageId}) => _clipboard.handleCut(pageId: pageId);
+
+  Future<void> handlePaste({String? pageId}) => _clipboard.handlePaste(pageId: pageId);
 }

@@ -4,8 +4,8 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // The SINGLE stream reader of sync v3 (docs/contracts/sync-transactions-v3.md
-// §9–§11, STORAGE_REDESIGN_PLAN.md §8): one classification algorithm over
-// already cryptographically verified segments, shared by incremental sync
+// §9–§11): one classification algorithm over already verified segments,
+// shared by incremental sync
 // (SyncPipeline), state rebuild (SyncStateRebuilder), and the bind-time full
 // materialization. There is exactly one set of rules for active growth,
 // sealed spanning finalization, rotation twins, stale deliveries, gaps, and

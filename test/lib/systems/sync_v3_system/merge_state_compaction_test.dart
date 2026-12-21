@@ -3,8 +3,8 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Compact working state (merge-state simplification этап 4): merge-state is
-// the current state plus causal metadata, never a second history. These tests
+// Compact working state (docs/contracts/sync-transactions-v3.md §5): merge-state
+// is the current state plus causal metadata, never a second history. These tests
 // pin the storage model: only heads hold values, covered versions keep
 // identity/base/policy metadata under an explicit evicted marker, and applied
 // transactions are compact summaries (stream/seq/HLC/parents/change count/
@@ -26,10 +26,10 @@ import 'package:noetec/systems/sync_v3_system/merge_state_codec.dart';
 import 'sync_v3_harness.dart';
 
 void main() {
-  late SyncV3MergeEngine engine;
+  late MergeEngine engine;
 
   setUp(() {
-    engine = SyncV3MergeEngine();
+    engine = MergeEngine();
   });
 
   /// The structural contract of compact merge-state: value records exist
@@ -38,15 +38,15 @@ void main() {
   /// no full transaction payload is retained.
   void assertCompactMergeState(MergeState state) {
     for (final block in state.blocks.values) {
-      for (final (field, family) in block.families) {
+      for (final (field, fieldState) in block.allVersionedFields) {
         // Every head holds a value record; with eviction enabled the value
         // records are exactly the heads; placement additionally retains its
         // tiny covered records for the display fallbacks.
-        expect(family.headKeys.every(family.versions.containsKey), isTrue, reason: 'every head holds a value record ($field of ${block.blockId})');
-        if (family.evictCoveredValues) {
-          expect(family.versions.length, family.headKeys.length, reason: 'only heads hold value records ($field of ${block.blockId})');
+        expect(fieldState.headKeys.every(fieldState.versions.containsKey), isTrue, reason: 'every head holds a value record ($field of ${block.blockId})');
+        if (fieldState.evictCoveredValues) {
+          expect(fieldState.versions.length, fieldState.headKeys.length, reason: 'only heads hold value records ($field of ${block.blockId})');
         } else {
-          expect(family.historical, isEmpty, reason: 'placement never evicts ($field of ${block.blockId})');
+          expect(fieldState.historical, isEmpty, reason: 'placement never evicts ($field of ${block.blockId})');
         }
       }
     }
@@ -439,7 +439,7 @@ void main() {
       expect(state.debugPlacementEdgeRebuildCount, baseline, reason: 'content-only applies never rebuild the placement edge index');
 
       // One cross-page move invalidates it exactly on the next derivation,
-      // and the displayed parent answers from the live families.
+      // and the displayed parent answers from the live field states.
       final move = alice.build((c) => c.placement('b', parent: 'a', order: 'n', base: [ValueVersionId(create.txId, 2)]));
       expect(engine.apply(state, move).status, ApplyStatus.applied);
       expect(state.debugPlacementEdgeRebuildCount, baseline + 1, reason: 'the structural apply rebuilt the index once');
@@ -462,18 +462,18 @@ void main() {
     ValueVersionId versionAt(int seq) => ValueVersionId(TransactionId(stream, seq), 0);
 
     test('a $deepChain-deep covered version chain answers ancestry without overflowing the stack', () {
-      final family = ValueMergeState();
+      final fieldState = FieldMergeState();
       ValueVersionId? previous;
       for (var seq = 1; seq <= deepChain; seq++) {
         final version = versionAt(seq);
-        family.applyFastForward(FieldVersionRecord(version: version, value: 'v$seq', base: [if (previous != null) previous], policy: FieldMergePolicy.conflict));
+        fieldState.applyFastForward(FieldVersionRecord(version: version, value: 'v$seq', base: [if (previous != null) previous], policy: FieldMergePolicy.conflict));
         previous = version;
       }
       // Exactly one head value record; every covered version is metadata.
-      expect(family.versions.length, 1);
-      expect(family.historical.length, deepChain - 1);
-      expect(family.isAncestorVersion(versionAt(1), versionAt(deepChain)), isTrue);
-      expect(family.isAncestorVersion(versionAt(deepChain), versionAt(1)), isFalse);
+      expect(fieldState.versions.length, 1);
+      expect(fieldState.historical.length, deepChain - 1);
+      expect(fieldState.isAncestorVersion(versionAt(1), versionAt(deepChain)), isTrue);
+      expect(fieldState.isAncestorVersion(versionAt(deepChain), versionAt(1)), isFalse);
     });
 
     test('a $deepChain-deep transaction parent chain answers ancestry without overflowing the stack', () {
@@ -497,17 +497,17 @@ void main() {
     });
 
     test('a corrupted base cycle in the metadata DAG terminates instead of hanging', () {
-      final family = ValueMergeState();
+      final fieldState = FieldMergeState();
       final v1 = versionAt(1);
       final v2 = versionAt(2);
       final v3 = versionAt(3);
       final v4 = versionAt(4);
-      family.historical[v1.canonical] = HistoricalVersionRecord(version: v1, base: [v2], policy: FieldMergePolicy.conflict);
-      family.historical[v2.canonical] = HistoricalVersionRecord(version: v2, base: [v3], policy: FieldMergePolicy.conflict);
-      family.historical[v3.canonical] = HistoricalVersionRecord(version: v3, base: [v1], policy: FieldMergePolicy.conflict);
+      fieldState.historical[v1.canonical] = HistoricalVersionRecord(version: v1, base: [v2], policy: FieldMergePolicy.conflict);
+      fieldState.historical[v2.canonical] = HistoricalVersionRecord(version: v2, base: [v3], policy: FieldMergePolicy.conflict);
+      fieldState.historical[v3.canonical] = HistoricalVersionRecord(version: v3, base: [v1], policy: FieldMergePolicy.conflict);
       // Not reachable from the cycle: the walk exhausts the corrupted
       // component and returns false instead of looping forever.
-      expect(family.isAncestorVersion(v4, v1), isFalse);
+      expect(fieldState.isAncestorVersion(v4, v1), isFalse);
     });
 
     test('a corrupted parent cycle in the transaction DAG terminates instead of hanging', () {

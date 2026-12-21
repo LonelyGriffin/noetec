@@ -7,8 +7,8 @@
 // versions it started from; incoming saved changes never rebase it; a save
 // builds its transaction from the original base, so independent fields merge,
 // equal concurrent values become equivalent, and differing concurrent values
-// conflict (02-page-editing-and-saving.spec "Unsaved editing base",
-// STORAGE_REDESIGN_PLAN.md §7).
+// conflict (docs/contracts/sync-transactions-v3.md §5, §5.1;
+// 02-page-editing-and-saving.spec "Unsaved editing base").
 
 import 'package:flutter_test/flutter_test.dart';
 
@@ -21,10 +21,10 @@ import 'package:noetec/systems/sync_v3_system/save_transaction_builder.dart';
 import 'sync_v3_harness.dart';
 
 void main() {
-  late SyncV3MergeEngine engine;
+  late MergeEngine engine;
 
   setUp(() {
-    engine = SyncV3MergeEngine();
+    engine = MergeEngine();
   });
 
   ({MergeState state, TxFactory alice, TxFactory bob, SyncTransaction create}) setupSavedBlock() {

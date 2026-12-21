@@ -23,9 +23,8 @@ import 'package:path/path.dart' as p;
 /// A user-facing error surfaced by a [UserDeviceController] command.
 ///
 /// The original exception is wrapped into a short, non-sensitive message so
-/// the UI can show it: internal state, paths, and registry internals must
-/// never reach the screen (NOET-33 acceptance criterion "no private material
-/// is written to UI state or logs").
+/// the UI can show it: internal state, paths, registry internals, and private
+/// key material must never reach the screen or logs.
 final class UserDeviceError implements Exception {
   UserDeviceError(this.message);
 
@@ -43,7 +42,7 @@ final class UserDeviceError implements Exception {
 /// Only **public** material is held here (names, ids, public keys, registry
 /// records, invitation metadata). The identity seed and any private key are
 /// never stored in this snapshot — they are read from secure storage on
-/// demand and returned to the caller for one-time display (ADR-0007 §2).
+/// demand and returned to the caller for one-time display (sync-security-v3 §3.3).
 final class UserDeviceSnapshot {
   const UserDeviceSnapshot({
     required this.operator,
@@ -61,7 +60,7 @@ final class UserDeviceSnapshot {
   final DeviceIdentity? device;
 
   /// The reconciled `users.json` registry, or `null` when absent **or not
-  /// verifiable** (sync-security-v2 §9 step 1: the registry is verified under
+  /// verifiable** (sync-security-v3 §9 step 1: the registry is verified under
   /// the locally trusted owner key — a device that has not recovered its
   /// identity yet cannot verify it even though the file is present).
   final UserRegistry? users;
@@ -75,15 +74,15 @@ final class UserDeviceSnapshot {
   /// verifiable on this device" — the latter is the restore-from-seed case.
   final bool hasUsersRegistryFile;
 
-  /// The locally stored invitations of this device (sync-security-v2 §3.2;
+  /// The locally stored invitations of this device (sync-security-v3 §3.2;
   /// owner-side lifecycle state, `.noetec/`, outside `.sync`). Empty on
   /// devices that never created one. Public metadata only (ids, names,
   /// statuses) — never the invitation secret.
   final List<InvitationSummary> invitations;
 }
 
-/// Public metadata of one stored invitation (§3.2). The invitation secret
-/// never reaches the snapshot.
+/// Public metadata of one stored invitation (sync-security-v3 §3.2). The
+/// invitation secret never reaches the snapshot.
 final class InvitationSummary {
   const InvitationSummary({required this.id, required this.participantName, required this.status});
 
@@ -95,17 +94,13 @@ final class InvitationSummary {
 }
 
 /// Owns the reactive user & device state and exposes the user-facing
-/// management operations as [Command]s (the `it` ecosystem).
+/// management operations as [Command]s (ADR-0005).
 ///
 /// This is the application/system controller behind the settings user/device
-/// panel (NOET-33): widgets call the commands and render the [state] notifier
-/// directly — there is no ViewModel layer and no `setState` anywhere.
-///
-/// Backed by the building blocks produced by NOET-26/29/32:
-/// - [IUserService] (identity + seed),
-/// - [IRegistryService] (registry files),
-/// - [IDeviceService] (local device),
-/// - [IOnboardingService] (the signed user/device operations).
+/// panel: widgets call the commands and render the [state] notifier directly
+/// — there is no ViewModel layer. It composes [IUserService] (identity and
+/// seed), [IRegistryService] (registry files), [IDeviceService] (local
+/// device), and [IOnboardingService] (signed user/device operations).
 ///
 /// All flows operate on the currently open vault ([VaultSystem.currentVault])
 /// and surface [UserDeviceError] when no vault is open.
@@ -145,7 +140,7 @@ final class UserDeviceController {
   late final refreshCommand = Command.createAsyncNoParamNoResult(_refresh, debugName: 'userDeviceRefresh');
 
   /// Creates an individual invitation for one participant (owner only,
-  /// sync-security-v2 §3.2 step 1) and returns it for out-of-band delivery
+  /// sync-security-v3 §3.2 step 1) and returns it for out-of-band delivery
   /// to the participant. The invitation is persisted locally (`.noetec/`,
   /// outside `.sync`); its payload binds the vault id and the owner public
   /// key, signed by the owner key. The invitation alone does not authorize
@@ -271,7 +266,7 @@ final class UserDeviceController {
   // --- Seed (on demand, never stored in [state]) ---------------------------
 
   /// Reconstructs the 24-word BIP39 backup of the identity seed from secure
-  /// storage and returns it for one-time display (NOET-26, ADR-0007 §2).
+  /// storage and returns it for one-time display (sync-security-v3 §3.3).
   ///
   /// Returns `null` when the vault has no identity or the seed is not in
   /// secure storage. The mnemonic is not persisted anywhere and not held in
@@ -414,7 +409,7 @@ final class UserDeviceController {
   }
 
   /// Translates a raw error from the services into a short, non-sensitive
-  /// [UserDeviceError] for the UI (NOET-33). The domain layer throws typed
+  /// [UserDeviceError] for the UI. The domain layer throws typed
   /// errors with an enum reason ([OnboardingError], [RegistryError],
   /// [InvitationStoreError], [UserServiceError]) and [ArgumentError] for bad
   /// input; the reasons switch exhaustively below, so no raw message (which

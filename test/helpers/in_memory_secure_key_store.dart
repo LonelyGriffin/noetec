@@ -6,22 +6,18 @@
 import 'package:noetec/service/secure_key_store.dart';
 
 /// Standalone in-memory [ISecureKeyStore] for tests, mirroring the slot
-/// layout of `SecureKeyStoreImpl` (`lib/service/secure_key_store.dart`)
-/// exactly: `noetec.identity_seed.<id>` and
-/// `noetec.identity_private_key.<id>`.
+/// layout of `SecureKeyStoreImpl` (`lib/service/secure_key_store.dart`):
+/// `noetec.identity_seed.<vaultId>`, `noetec.identity_seed_vault.<seed>`,
+/// and `noetec.identity_private_key.<vaultId>`.
 ///
 /// Shared by the unit-test harnesses (via `FakeSecureKeyStore` in
 /// `test_fakes.dart`) and the integration tests, replacing the per-tree
 /// copies that previously drifted apart (`seed.`/`private.` and
 /// `identity_seed.`/`identity_private.`).
 ///
-/// The seed slot family also carries the reverse vault binding
-/// (UserService stores the vault id under the seed, see
-/// `UserServiceImpl._persistIdentity`), so a plain [Map] store supports the
-/// reverse seed binding without extra code.
-///
 /// Devices have no key material of their own (sync-security-v3 §2), so the
-/// store only holds the vault-scoped identity seed/private key slots.
+/// store only holds the vault-scoped identity seed/private key slots and the
+/// reverse seed→vault binding.
 class InMemorySecureKeyStore implements ISecureKeyStore {
   final Map<String, String> _store = {};
 
@@ -66,6 +62,23 @@ class InMemorySecureKeyStore implements ISecureKeyStore {
       Error.throwWithStackTrace(failure, StackTrace.current);
     }
     _store.remove(_key('noetec.identity_seed', vaultId));
+  }
+
+  @override
+  Future<void> storeSeedVaultBinding(String seedBase64Url, String vaultId) async {
+    _store[_key('noetec.identity_seed_vault', seedBase64Url)] = vaultId;
+  }
+
+  @override
+  Future<String?> readSeedVaultBinding(String seedBase64Url) async => _store[_key('noetec.identity_seed_vault', seedBase64Url)];
+
+  @override
+  Future<void> deleteSeedVaultBinding(String seedBase64Url) async {
+    final failure = deleteFailure;
+    if (failure != null) {
+      Error.throwWithStackTrace(failure, StackTrace.current);
+    }
+    _store.remove(_key('noetec.identity_seed_vault', seedBase64Url));
   }
 
   @override

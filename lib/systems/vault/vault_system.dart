@@ -14,7 +14,7 @@ import 'package:noetec/service/file_system_service.dart';
 import 'package:noetec/service/id_service.dart';
 import 'package:noetec/systems/storage_engine/storage_ports.dart';
 import 'package:noetec/systems/vault/closing_event.dart';
-import 'package:noetec/systems/vault/vault_repository.dart';
+import 'package:noetec/systems/vault/recent_vaults_store.dart';
 import 'package:path/path.dart' as p;
 
 class VaultAlreadyExistsException implements Exception {
@@ -45,10 +45,10 @@ class InvalidVaultException implements Exception {
 }
 
 class VaultSystem implements StorageVaultLifecycle {
-  VaultSystem(this._fileSystem, this._repository, this._ids, this._deviceService, {required this.onVaultCreated});
+  VaultSystem(this._fileSystem, this._recentVaultsStore, this._ids, this._deviceService, {required this.onVaultCreated});
 
   final IFileSystemService _fileSystem;
-  final IVaultRepository _repository;
+  final IRecentVaultsStore _recentVaultsStore;
   final IIdService _ids;
   final IDeviceService _deviceService;
 
@@ -66,7 +66,7 @@ class VaultSystem implements StorageVaultLifecycle {
   void removeVaultListener(void Function() listener) => currentVault.removeListener(listener);
   final recentVaults = ListNotifier<VaultEntity>();
 
-  final StreamController<ClosingEvent> _closingController = StreamController<ClosingEvent>.broadcast();
+  final StreamController<ClosingEvent> _closingController = StreamController<ClosingEvent>.broadcast(sync: true);
   Stream<ClosingEvent> get closing => _closingController.stream;
 
   final StreamController<VaultEntity> _vaultCreatedController = StreamController<VaultEntity>.broadcast();
@@ -74,11 +74,11 @@ class VaultSystem implements StorageVaultLifecycle {
   Stream<VaultEntity> get vaultCreated => _vaultCreatedController.stream;
 
   /// Owner bootstrap, invoked at the end of vault creation after the new vault
-  /// is open on disk (sync-security-v2 §3.1: vault creation establishes the
+  /// is open on disk (sync-security-v3 §3.1: vault creation establishes the
   /// owner user, its vault-specific key, and the owner's initial active device
   /// as signed bootstrap state). Awaited before the vault is announced as
-  /// created: a vault without an established owner is not a usable v2 vault,
-  /// so a bootstrap failure fails the whole creation command (see
+  /// created: a vault without an established owner is not usable, so a
+  /// bootstrap failure fails the whole creation command (see
   /// [_createVault]'s compensation boundary).
   ///
   /// Mandatory (not a nullable mutable hook): production must not be able to
@@ -97,7 +97,7 @@ class VaultSystem implements StorageVaultLifecycle {
   late final closeVaultCommand = Command.createAsyncNoParamNoResult(_closeVault, debugName: 'closeVault');
 
   Future<void> init() async {
-    final vaults = await _repository.loadRecentVaults();
+    final vaults = await _recentVaultsStore.loadRecentVaults();
     recentVaults
       ..clear()
       ..addAll(vaults);
@@ -161,7 +161,7 @@ class VaultSystem implements StorageVaultLifecycle {
     // destroyed on a bookkeeping failure. Errors from recents sync still
     // fail the command (the IO error is not hidden), but leave the vault,
     // notifiers, and on-disk state untouched.
-    await _repository.addToRecent(vault);
+    await _recentVaultsStore.addToRecent(vault);
     unawaited(_syncRecentVaults());
 
     _vaultCreatedController.add(vault);
@@ -177,10 +177,9 @@ class VaultSystem implements StorageVaultLifecycle {
   Future<VaultEntity> _createVaultUpToBootstrap(({String parentPath, String vaultName}) params, String directoryPath) async {
     final noetecDir = p.join(directoryPath, '.noetec');
     await _fileSystem.createDirectory(noetecDir);
-    // The sync v3 layout (STORAGE_REDESIGN_PLAN.md §4): only `.sync` is
-    // shared. There is no `.sync/pages` and no authoritative Markdown: the
-    // welcome page arrives later as a signed journal transaction after the
-    // owner bootstrap (sync v3 runtime bind).
+    // Shared sync layout (ADR-0016): only `.sync` is shared. The welcome page
+    // arrives later as a signed journal transaction after the owner bootstrap
+    // (sync v3 runtime bind).
     await _fileSystem.createDirectory(p.join(directoryPath, '.sync', 'streams'));
     await _fileSystem.createDirectory(p.join(directoryPath, '.sync', 'blobs', 'sha256'));
 
@@ -194,10 +193,11 @@ class VaultSystem implements StorageVaultLifecycle {
 
     currentVault.value = vault;
 
-    // Establish the owner before the vault is announced as created (§3.1):
-    // a vault without an established owner is not a usable vault. A bootstrap
-    // failure fails the whole creation command. The welcome page is created
-    // by the sync v3 runtime after this bootstrap, through the journal.
+    // Establish the owner before the vault is announced as created
+    // (sync-security-v3 §3.1): a vault without an established owner is not
+    // usable. A bootstrap failure fails the whole creation command. The
+    // welcome page is created by the sync v3 runtime after this bootstrap,
+    // through the journal.
     await onVaultCreated(vault);
 
     return vault;
@@ -217,7 +217,8 @@ class VaultSystem implements StorageVaultLifecycle {
       if (data is! Map<String, dynamic> || data['id'] is! String || data['name'] is! String || data['rootPath'] is! String || data['createdAt'] is! String) {
         throw InvalidVaultException(directoryPath);
       }
-      vault = VaultEntity.fromMap(data);
+      final parsed = VaultEntity.fromMap(data);
+      vault = parsed.relocate(directoryPath);
     } on FormatException {
       throw InvalidVaultException(directoryPath);
     }
@@ -231,7 +232,7 @@ class VaultSystem implements StorageVaultLifecycle {
     await _deviceService.ensureDevice(directoryPath, vault.id);
 
     currentVault.value = vault;
-    await _repository.addToRecent(vault);
+    await _recentVaultsStore.addToRecent(vault);
     unawaited(_syncRecentVaults());
 
     return vault;
@@ -239,17 +240,37 @@ class VaultSystem implements StorageVaultLifecycle {
 
   Future<void> _closeVault() async {
     final event = ClosingEvent();
-    _closingController.add(event);
-    await event.waitAll();
-    currentVault.value = null;
-    _deviceService.clear();
+    Object? closeError;
+    StackTrace? closeStackTrace;
+    try {
+      _closingController.add(event);
+    } on Object catch (error, stackTrace) {
+      closeError = error;
+      closeStackTrace = stackTrace;
+    }
+    try {
+      await event.waitAll();
+    } on Object catch (error, stackTrace) {
+      closeError ??= error;
+      closeStackTrace ??= stackTrace;
+    } finally {
+      currentVault.value = null;
+      _deviceService.clear();
+    }
+    if (closeError != null) {
+      Error.throwWithStackTrace(closeError, closeStackTrace!);
+    }
   }
 
   Future<void> _syncRecentVaults() async {
-    final vaults = await _repository.loadRecentVaults();
-    recentVaults
-      ..clear()
-      ..addAll(vaults);
+    try {
+      final vaults = await _recentVaultsStore.loadRecentVaults();
+      recentVaults
+        ..clear()
+        ..addAll(vaults);
+    } on Object catch (error, stackTrace) {
+      _log.warning('Failed to reload recent vaults', error, stackTrace);
+    }
   }
 
   void dispose() {

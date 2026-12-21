@@ -88,17 +88,7 @@ Future<void> main(List<String> args) async {
 
   var files = <String>[...explicitFiles];
   if (files.isEmpty) {
-    final dir = Directory('integration_test');
-    final discovered = <String>[];
-    if (dir.existsSync()) {
-      for (final e in dir.listSync()) {
-        if (e is File && e.path.endsWith('_test.dart')) {
-          discovered.add(e.path);
-        }
-      }
-    }
-    discovered.sort();
-    files = discovered;
+    files = discoverIntegrationTestFiles(Directory('integration_test'));
   }
   if (filter != null) {
     files = files.where((f) => f.contains(filter!)).toList();
@@ -167,10 +157,6 @@ String _tail(String s, int lines) {
   return ls.sublist(start).join('\n');
 }
 
-/// Reads the value of the flag at [args][i] (i.e. `args[i + 1]`), parses it
-/// with [parse], applies it with [apply], and returns the index of the *next*
-/// argument to process. Exits with a human-readable error if the value is
-/// missing or unparseable.
 int _flagValue<T>(List<String> args, int i, String flag, T Function(String raw) parse, void Function(T value) apply) {
   if (i + 1 >= args.length) {
     print('❌ $flag requires a value.');

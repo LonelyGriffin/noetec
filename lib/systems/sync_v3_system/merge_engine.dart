@@ -80,8 +80,8 @@ class _TxUnsupported implements Exception {
 }
 
 /// Applies [SyncTransaction]s to a [MergeState].
-final class SyncV3MergeEngine {
-  final Logger _log = Logger('SyncV3Merge');
+final class MergeEngine {
+  final Logger _log = Logger('MergeEngine');
 
   /// The fork-detection fingerprint of a transaction: the SHA-256 of its
   /// canonical strict JSON. Merge-state keeps this hash in the applied
@@ -329,21 +329,21 @@ final class SyncV3MergeEngine {
         if (existing != null)
           for (final entry in existing.retained.entries) entry.key: {for (final inner in entry.value.entries) inner.key: Map.of(inner.value)},
       };
-      for (final (field, family) in block.families) {
+      for (final (field, fieldState) in block.allVersionedFields) {
         final fieldRetained = retained.putIfAbsent(field, () => {});
-        for (final entry in family.versions.entries) {
+        for (final entry in fieldState.versions.entries) {
           fieldRetained[entry.key] = {
             'base': [for (final b in entry.value.base) b.canonical],
           };
         }
-        for (final entry in family.historical.entries) {
+        for (final entry in fieldState.historical.entries) {
           fieldRetained[entry.key] = {
             'base': [for (final b in entry.value.base) b.canonical],
           };
         }
-        family.versions.clear();
-        family.historical.clear();
-        family.headKeys.clear();
+        fieldState.versions.clear();
+        fieldState.historical.clear();
+        fieldState.headKeys.clear();
       }
       // A deletion that landed before the collision stays visible in the
       // conflict record — every competing delete version, so both delivery
@@ -405,7 +405,7 @@ final class SyncV3MergeEngine {
       if (parentBlock == null && parentCreated == null) {
         throw _TxPending('creation of ${change.blockId} references unknown parent $parentId');
       }
-      if (parentBlock != null && parentBlock.retired && _retirementPrecedes(state, parentBlock, tx.txId)) {
+      if (parentBlock != null && parentBlock.retired && _retirementPrecedes(state, parentBlock, tx)) {
         throw _TxRejected('creation of ${change.blockId} is placed under knowingly retired block $parentId');
       }
       // Cycle within same-transaction creations.
@@ -450,7 +450,7 @@ final class SyncV3MergeEngine {
 
   // ------------------------------------------------------------------ fields
 
-  ValueMergeState _familyOf(BlockMergeState block, String field) {
+  FieldMergeState _fieldStateOf(BlockMergeState block, String field) {
     return switch (field) {
       'type' => block.type,
       'content' => block.content,
@@ -459,11 +459,11 @@ final class SyncV3MergeEngine {
     };
   }
 
-  /// Read-only family lookup for planning: NEVER inserts into
+  /// Read-only field-state lookup for planning: NEVER inserts into
   /// [BlockMergeState.props] — planning must not mutate the live state, and a
   /// rejected transaction must leave even the target block byte-identical.
-  /// Effects re-resolve families mutably on their workspace copy.
-  ValueMergeState? _familyOrNull(BlockMergeState block, String field) {
+  /// Effects re-resolve field states mutably on their workspace copy.
+  FieldMergeState? _fieldStateOrNull(BlockMergeState block, String field) {
     return switch (field) {
       'type' => block.type,
       'content' => block.content,
@@ -514,27 +514,27 @@ final class SyncV3MergeEngine {
       throw _TxPending('unknown block ${change.blockId}');
     }
     final tombstone = block.tombstone;
-    if (tombstone != null && block.retired && _retirementPrecedes(state, block, tx.txId)) {
+    if (tombstone != null && block.retired && _retirementPrecedes(state, block, tx)) {
       throw _TxRejected('field change for ${change.blockId} targets a block retired before this transaction');
     }
-    final family = _familyOrNull(block, change.field);
+    final fieldState = _fieldStateOrNull(block, change.field);
     for (final base in change.base) {
-      if (family == null || !_familyHasVersion(state, family, change.blockId, change.field, base, tx, index)) {
+      if (fieldState == null || !_fieldStateHasVersion(state, fieldState, change.blockId, change.field, base, tx, index)) {
         throw _TxPending('unknown base ${base.canonical} for ${change.blockId}.${change.field}', versions: [(blockId: change.blockId, field: change.field, version: base)]);
       }
     }
 
     if (change.field == 'type') {
-      _validateTypeConversion(state, family, change);
+      _validateTypeConversion(state, fieldState, change);
     }
 
     final record = FieldVersionRecord(version: ValueVersionId(tx.txId, index), value: change.value, base: change.base, policy: policy);
 
-    if (family != null && family.coveredByHistory(record.version)) {
+    if (fieldState != null && fieldState.coveredByHistory(record.version)) {
       return; // already covered: idempotent re-delivery
     }
-    if (family == null || family.headsCoveredBy(change.base)) {
-      if (change is! ResolveFieldChange && (family?.headKeys.length ?? 0) > 1) {
+    if (fieldState == null || fieldState.headsCoveredBy(change.base)) {
+      if (change is! ResolveFieldChange && (fieldState?.headKeys.length ?? 0) > 1) {
         // Only an explicit resolution may resolve a conflict; an ordinary
         // field change whose base happens to cover every competing version
         // is not a user resolution (§5.1).
@@ -542,7 +542,7 @@ final class SyncV3MergeEngine {
       }
       // Fast-forward: every current competing version is covered by the
       // incoming base (§5).
-      effects.add(() => _familyOf(workspace.block(state, change.blockId), change.field).applyFastForward(record));
+      effects.add(() => _fieldStateOf(workspace.block(state, change.blockId), change.field).applyFastForward(record));
       return;
     }
     if (change is ResolveFieldChange) {
@@ -550,25 +550,25 @@ final class SyncV3MergeEngine {
       throw _TxRejected('resolution for ${change.blockId}.${change.field} does not cover every competing version');
     }
     if (policy == FieldMergePolicy.lww) {
-      effects.add(() => _applyLww(state, _familyOf(workspace.block(state, change.blockId), change.field), record, tx));
+      effects.add(() => _applyLww(state, _fieldStateOf(workspace.block(state, change.blockId), change.field), record, tx));
       return;
     }
     // Conflict policy: concurrent values are retained; exactly equal values
     // become equivalent instead of a new visible alternative (§5.1). The
-    // conflict is visible through the family's competing heads.
+    // conflict is visible through the field's competing heads.
     effects.add(() {
-      _familyOf(workspace.block(state, change.blockId), change.field).applyConcurrent(record);
+      _fieldStateOf(workspace.block(state, change.blockId), change.field).applyConcurrent(record);
     });
   }
 
   /// Type conversion is valid only with a defined mapping in the schema
   /// registry (§4); an unmapped conversion is unsupported, never guessed.
-  void _validateTypeConversion(MergeState state, ValueMergeState? family, FieldValueChange change) {
-    if (family == null || family.headKeys.isEmpty) {
+  void _validateTypeConversion(MergeState state, FieldMergeState? fieldState, FieldValueChange change) {
+    if (fieldState == null || fieldState.headKeys.isEmpty) {
       return;
     }
-    for (final headKey in family.headKeys) {
-      final current = family.versions[headKey]!.value;
+    for (final headKey in fieldState.headKeys) {
+      final current = fieldState.versions[headKey]!.value;
       if (current == change.value) {
         continue;
       }
@@ -587,33 +587,33 @@ final class SyncV3MergeEngine {
     if (block == null) {
       throw _TxPending('unknown block ${change.blockId}');
     }
-    if (block.retired && _retirementPrecedes(state, block, tx.txId)) {
+    if (block.retired && _retirementPrecedes(state, block, tx)) {
       throw _TxRejected('property deletion for ${change.blockId} targets a block retired before this transaction');
     }
-    final family = _familyOrNull(block, change.field);
+    final fieldState = _fieldStateOrNull(block, change.field);
     for (final base in change.base) {
-      if (family == null || !_familyHasVersion(state, family, change.blockId, change.field, base, tx, index)) {
+      if (fieldState == null || !_fieldStateHasVersion(state, fieldState, change.blockId, change.field, base, tx, index)) {
         throw _TxPending('unknown base ${base.canonical} for ${change.blockId}.${change.field}', versions: [(blockId: change.blockId, field: change.field, version: base)]);
       }
     }
     final record = FieldVersionRecord(version: ValueVersionId(tx.txId, index), value: propDeleted, base: change.base, policy: FieldMergePolicy.conflict);
-    if (family != null && family.coveredByHistory(record.version)) {
+    if (fieldState != null && fieldState.coveredByHistory(record.version)) {
       return;
     }
-    if (family == null || family.headsCoveredBy(change.base)) {
-      if ((family?.headKeys.length ?? 0) > 1) {
+    if (fieldState == null || fieldState.headsCoveredBy(change.base)) {
+      if ((fieldState?.headKeys.length ?? 0) > 1) {
         throw _TxRejected('property deletion for ${change.blockId}.${change.field} covers a conflict; resolve the conflict first');
       }
-      effects.add(() => _familyOf(workspace.block(state, change.blockId), change.field).applyFastForward(record));
+      effects.add(() => _fieldStateOf(workspace.block(state, change.blockId), change.field).applyFastForward(record));
       return;
     }
     effects.add(() {
-      _familyOf(workspace.block(state, change.blockId), change.field).applyConcurrent(record);
+      _fieldStateOf(workspace.block(state, change.blockId), change.field).applyConcurrent(record);
     });
   }
 
-  bool _familyHasVersion(MergeState state, ValueMergeState family, String blockId, String field, ValueVersionId version, SyncTransaction tx, int currentIndex) {
-    if (family.contains(version)) {
+  bool _fieldStateHasVersion(MergeState state, FieldMergeState fieldState, String blockId, String field, ValueVersionId version, SyncTransaction tx, int currentIndex) {
+    if (fieldState.contains(version)) {
       return true;
     }
     // Same-transaction references: a creation earlier in this transaction
@@ -628,22 +628,22 @@ final class SyncV3MergeEngine {
     return false;
   }
 
-  void _applyLww(MergeState state, ValueMergeState family, FieldVersionRecord record, SyncTransaction tx) {
-    final candidates = [...family.headKeys, record.version.canonical];
+  void _applyLww(MergeState state, FieldMergeState fieldState, FieldVersionRecord record, SyncTransaction tx) {
+    final candidates = [...fieldState.headKeys, record.version.canonical];
     String hlcOf(String candidateKey) {
-      final candidate = candidateKey == record.version.canonical ? record : family.versions[candidateKey]!;
+      final candidate = candidateKey == record.version.canonical ? record : fieldState.versions[candidateKey]!;
       return candidate.version.transactionId == tx.txId ? tx.hlcKey : (state.transactions[candidate.version.transactionId.canonical]?.hlcKey ?? '');
     }
 
     var winnerKey = candidates.first;
     for (final candidateKey in candidates.skip(1)) {
-      final candidate = candidateKey == record.version.canonical ? record : family.versions[candidateKey]!;
-      final winner = winnerKey == record.version.canonical ? record : family.versions[winnerKey]!;
-      if (ValueMergeState.compareVersionsLww(candidate, winner, (r) => hlcOf(r.version.canonical)) > 0) {
+      final candidate = candidateKey == record.version.canonical ? record : fieldState.versions[candidateKey]!;
+      final winner = winnerKey == record.version.canonical ? record : fieldState.versions[winnerKey]!;
+      if (FieldMergeState.compareVersionsLww(candidate, winner, (r) => hlcOf(r.version.canonical)) > 0) {
         winnerKey = candidateKey;
       }
     }
-    family.applyLww(record, winnerKey);
+    fieldState.applyLww(record, winnerKey);
   }
 
   // --------------------------------------------------------------- placement
@@ -669,13 +669,13 @@ final class SyncV3MergeEngine {
     if (block == null) {
       throw _TxPending('unknown block ${change.blockId}');
     }
-    if (block.retired && _retirementPrecedes(state, block, tx.txId)) {
+    if (block.retired && _retirementPrecedes(state, block, tx)) {
       throw _TxRejected('placement of ${change.blockId} targets a block retired before this transaction');
     }
 
-    final family = block.placement;
+    final placementState = block.placement;
     for (final base in change.base) {
-      if (!_familyHasVersion(state, family, change.blockId, 'placement', base, tx, index)) {
+      if (!_fieldStateHasVersion(state, placementState, change.blockId, 'placement', base, tx, index)) {
         throw _TxPending('unknown base ${base.canonical} for placement of ${change.blockId}', versions: [(blockId: change.blockId, field: 'placement', version: base)]);
       }
     }
@@ -687,7 +687,7 @@ final class SyncV3MergeEngine {
       policy: FieldMergePolicy.conflict,
     );
 
-    if (family.coveredByHistory(record.version)) {
+    if (placementState.coveredByHistory(record.version)) {
       return;
     }
 
@@ -699,7 +699,7 @@ final class SyncV3MergeEngine {
       }
       // A move into a concurrently retired subtree applies (concurrent work
       // is never silently dropped) and derives a delete/move conflict (§7).
-      if (parent != null && parent.retired && _retirementPrecedes(state, parent, tx.txId)) {
+      if (parent != null && parent.retired && _retirementPrecedes(state, parent, tx)) {
         throw _TxRejected('placement of ${change.blockId} targets knowingly retired block $parentId');
       }
       final path = _cyclePath(state, change.blockId, change.parentId, resolveParent);
@@ -735,8 +735,8 @@ final class SyncV3MergeEngine {
       }
     }
 
-    if (family.headsCoveredBy(change.base)) {
-      if (family.headKeys.length > 1) {
+    if (placementState.headsCoveredBy(change.base)) {
+      if (placementState.headKeys.length > 1) {
         // Only an explicit structural resolution may resolve a placement
         // conflict (§7): an ordinary placement change whose base happens to
         // cover every competing version is not a user resolution.
@@ -744,13 +744,13 @@ final class SyncV3MergeEngine {
       }
       // Fast-forward: a placement whose base covers every competing version
       // applies cleanly (§7).
-      effects.add(() => _familyOf(workspace.block(state, change.blockId), 'placement').applyFastForward(record));
+      effects.add(() => _fieldStateOf(workspace.block(state, change.blockId), 'placement').applyFastForward(record));
     } else {
       // Concurrent placement: exactly equal placements are equivalent; any
       // other difference competes as heads and derives a concurrent-placement
       // conflict displayed on the unique common base (§7).
       effects.add(() {
-        _familyOf(workspace.block(state, change.blockId), 'placement').applyConcurrent(record);
+        _fieldStateOf(workspace.block(state, change.blockId), 'placement').applyConcurrent(record);
       });
     }
     sameTxPlacements[change.blockId] = change.parentId;
@@ -824,12 +824,15 @@ final class SyncV3MergeEngine {
     return TombstoneRecord(blockId: a.blockId, deleteVersion: sortedVersions.first, deleteVersions: sortedVersions, base: sortedBase);
   }
 
-  /// `true` when [txId] causally follows at least one of the competing
+  /// `true` when [tx] causally follows at least one of the competing
   /// deletes that retired [block] — a change built knowingly on top of the
-  /// retirement.
-  bool _retirementPrecedes(MergeState state, BlockMergeState block, TransactionId txId) {
+  /// retirement. The incoming transaction's summary is only recorded after
+  /// planning, so cross-stream ancestry is checked through its parents.
+  bool _retirementPrecedes(MergeState state, BlockMergeState block, SyncTransaction tx) {
     final tombstone = block.tombstone!;
-    return tombstone.deleteVersions.any((d) => state.isAncestorTransaction(d.transactionId, txId));
+    return tombstone.deleteVersions.any(
+      (d) => state.isAncestorTransaction(d.transactionId, tx.txId) || tx.parents.any((parent) => state.isAncestorTransaction(d.transactionId, parent)),
+    );
   }
 
   // ------------------------------------------------- structural resolution
@@ -949,11 +952,7 @@ final class SyncV3MergeEngine {
       }
       children.add((order: displayed.order, version: displayed.version, blockId: entry.key));
     }
-    children.sort((a, b) {
-      final byKey = FractionalOrderKeys.compare(a.order, b.order);
-      if (byKey != 0) return byKey;
-      return a.version.transactionId.compareTo(b.version.transactionId);
-    });
+    children.sort((a, b) => FractionalOrderKeys.comparePlacements(a.order, a.version, b.order, b.version));
     return [for (final child in children) child.blockId];
   }
 }

@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Property schemas and merge policies for sync v3
-// (docs/contracts/sync-transactions-v3.md §6, STORAGE_REDESIGN_PLAN.md §7).
+// (docs/contracts/sync-transactions-v3.md §6).
 // Every built-in property schema declares exactly one policy; user-defined
 // properties without a specialized schema use `conflict`. LWW is reserved for
 // explicitly defined technical fields: a writer cannot declare `lww` for a
@@ -126,10 +126,6 @@ final class BlockSchemaRegistry {
     }
     throw ArgumentError.value(field, 'field', 'must be "content", "type", or "props.<key>"');
   }
-
-  /// The schema version used for a field, or `null` for fields without a
-  /// specialized schema.
-  int? schemaVersionFor(String field) => field.startsWith('props.') ? _properties[field.substring('props.'.length)]?.schemaVersion : null;
 
   List<PropertySchema> get properties => List.unmodifiable(_properties.values);
 

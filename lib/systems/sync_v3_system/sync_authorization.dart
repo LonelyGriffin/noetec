@@ -18,7 +18,7 @@
 // Historical key verification (key rotation boundaries, §6) is deliberately
 // narrow in this version: segment seals verify under the user's CURRENT
 // registry key. The concrete historical-boundary encoding is an open part of
-// the security draft contract, so closed-stream history under rotated keys is
+// the security contract, so closed-stream history under rotated keys is
 // out of scope until that encoding is fixed.
 
 import 'dart:io';

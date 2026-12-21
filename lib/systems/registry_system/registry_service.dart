@@ -145,7 +145,7 @@ final class RegistryKnownGoodCache {
 class RegistryServiceImpl implements IRegistryService {
   RegistryServiceImpl({
     required IFileSystemService fileSystem,
-    required HlcService hlcService,
+    required HlcServiceImpl hlcService,
     required ICryptoService crypto,
     required IUserService userService,
     required VaultSystem vaultSystem,
@@ -164,7 +164,7 @@ class RegistryServiceImpl implements IRegistryService {
   }
 
   final IFileSystemService _fileSystem;
-  final HlcService _hlcService;
+  final HlcServiceImpl _hlcService;
   final IUserService _userService;
   final VaultSystem _vaultSystem;
   final ITrustStore? _trustStore;
@@ -211,6 +211,14 @@ class RegistryServiceImpl implements IRegistryService {
     _cacheLoaded = false;
   }
 
+  bool _disposed = false;
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _vaultSystem.currentVault.removeListener(_onVaultChanged);
+  }
+
   Future<void> _ensureCacheLoaded() async {
     if (_cacheLoaded) return;
     await _cache.load(_vaultRootPath!);
@@ -239,9 +247,9 @@ class RegistryServiceImpl implements IRegistryService {
 
   String _nameOf(String path) => p.basename(path);
 
-  /// §7.1 "Older state MUST NOT silently replace accepted newer
-  /// authorization": when the known-good cache holds a newer revision than a
-  /// lone candidate, the candidate is stale — it is rejected (reported,
+  /// sync-security-v3 §7: "Older state MUST NOT silently replace accepted
+  /// newer authorization" — when the known-good cache holds a newer revision
+  /// than a lone candidate, the candidate is stale: it is rejected (reported,
   /// preserved on disk), never adopted through the fast path.
   String? _staleVersusKnownGood(String cacheKey, Hlc candidateRevision) {
     final known = _knownGoodRevision(cacheKey);
@@ -254,8 +262,8 @@ class RegistryServiceImpl implements IRegistryService {
 
   /// The cached known-good revision for [cacheKey], or null when absent or
   /// unparseable. The merge commit floors its new revision at this value
-  /// (§7.1: a committed merge must never look older than the accepted
-  /// newer authorization).
+  /// (sync-security-v3 §7: a committed merge must never look older than the
+  /// accepted newer authorization).
   Hlc? _knownGoodRevision(String cacheKey) {
     final entry = _cache.get(cacheKey);
     if (entry == null) return null;
@@ -291,7 +299,7 @@ class RegistryServiceImpl implements IRegistryService {
     return (identity: identity, lastVerified: lastVerified, trustedOwnerKey: await _readTrustedOwnerKey(root));
   }
 
-  /// The locally trusted owner key (sync-security-v2 §2), or `null` when the
+  /// The locally trusted owner key (sync-security-v3 §2), or `null` when the
   /// device has not established one (e.g. a fresh machine that has not yet
   /// created the vault or joined through a trusted invitation).
   Future<String?> _readTrustedOwnerKey(String root) async {
@@ -517,8 +525,9 @@ class RegistryServiceImpl implements IRegistryService {
     final merge = _reconciler.merge(sides: sides);
 
     // The merge result keeps the authors' per-record signatures; only the
-    // whole-file signature is re-stamped under the owner's key (§7.1). The
-    // owner_user_id and version are carried from the winning (latest) file.
+    // whole-file signature is re-stamped under the owner's key
+    // (sync-security-v3 §7). The owner_user_id and version are carried from
+    // the winning (latest) file.
     final sorted = [...valid]..sort((a, b) => a.$2.revision.compareTo(b.$2.revision));
     final winner = sorted.last.$2;
     final unsigned = UserRegistry(version: winner.version, revision: base.revision, parent: base.revision, ownerUserId: winner.ownerUserId, users: merge.merged, signature: '');
@@ -526,8 +535,8 @@ class RegistryServiceImpl implements IRegistryService {
       for (final (path, _) in valid)
         if (path != canonical) path,
     ];
-    // §7.1: the merged revision must not go backwards relative to the
-    // accepted known-good revision either.
+    // sync-security-v3 §7: the merged revision must not go backwards
+    // relative to the accepted known-good revision either.
     final knownGood = _knownGoodRevision('users.json');
     final maxInput = _maxRevision([for (final v in valid) v.$2.revision, ?knownGood]);
     return _ReconcilePlan<UserRegistry>(
@@ -583,8 +592,8 @@ class RegistryServiceImpl implements IRegistryService {
       for (final (path, _) in valid)
         if (path != canonical) path,
     ];
-    // §7.1: the merged revision must not go backwards relative to the
-    // accepted known-good revision either.
+    // sync-security-v3 §7: the merged revision must not go backwards
+    // relative to the accepted known-good revision either.
     final knownGood = _knownGoodRevision('devices/$userId.json');
     final maxInput = _maxRevision([for (final v in valid) v.$2.revision, ?knownGood]);
     return _ReconcilePlan<DeviceRegistry>(
@@ -826,7 +835,7 @@ class RegistryServiceImpl implements IRegistryService {
     return current;
   }
 
-  /// The shared commit of a user-registry mutation (§5, §7.1): stamps the next
+  /// The shared commit of a user-registry mutation (sync-security-v3 §5, §7): stamps the next
   /// revision from the loaded [current] state, re-signs the whole file under
   /// the owner's key, writes it atomically, and refreshes the known-good cache
   /// from the verified canonical file. The record list (with the authors'
@@ -877,7 +886,7 @@ class RegistryServiceImpl implements IRegistryService {
     final current = await _loadUserRegistryForMutation(root, refusingMessage: 'canonical users.json is absent or fails verification; refusing to overwrite it');
     final isBootstrap = current == null;
     if (isBootstrap && userId != operatorId) {
-      // §3.1: vault creation establishes the local user as the owner.
+      // sync-security-v3 §3.1: vault creation establishes the local user as the owner.
       throw ArgumentError.value(userId, 'userId', 'the first user of a vault must be the local identity ($operatorId)');
     }
     final effective = current ?? UserRegistry(version: 2, revision: _zeroHlc, parent: null, ownerUserId: operatorId, users: const [], signature: '');
@@ -893,7 +902,7 @@ class RegistryServiceImpl implements IRegistryService {
     final ownerKey = await _operatorPrivateKey(operatorId);
     final now = _hlcService.now();
     final existing = effective.usersById[userId];
-    // v2: the owner signs every users.json record (§5).
+    // The owner signs every users.json record (sync-security-v3 §5).
     final unsignedRecord = UserRecord(
       userId: userId,
       name: name,
@@ -925,15 +934,16 @@ class RegistryServiceImpl implements IRegistryService {
     final target = current.usersById[userId];
     if (target == null) throw ArgumentError.value(userId, 'userId', 'not present in users.json');
     if (userId == current.ownerUserId) {
-      // §2/§5: the owner record is the vault trust root; it is never revoked
-      // through an ordinary user-registry update.
+      // sync-security-v3 §2/§5: the owner record is the vault trust root; it
+      // is never revoked through an ordinary user-registry update.
       throw RegistryError(RegistryErrorReason.cannotRevokeOwner, 'cannot revoke the owner');
     }
 
     final ownerKey = await _operatorPrivateKey(operatorId);
     final now = _hlcService.now();
-    // The owner re-issues the record with removedAt set (tombstone, §5);
-    // revocation keeps the record (and its key history) as history.
+    // The owner re-issues the record with removedAt set (tombstone,
+    // sync-security-v3 §5); revocation keeps the record (and its key history)
+    // as history.
     final tombstone = UserRecord(
       userId: target.userId,
       name: target.name,
@@ -956,15 +966,15 @@ class RegistryServiceImpl implements IRegistryService {
   Future<UserRegistry> rotateUserKey({required String userId, required String newPublicKey}) async {
     final (root, operatorId) = await _prepareMutation();
 
-    // §2: the authorized key is a base64url Ed25519 public key (32 bytes).
+    // sync-security-v3 §2: the authorized key is a base64url Ed25519 public key (32 bytes).
     final List<int> decodedKey;
     try {
       decodedKey = base64UrlDecode(newPublicKey);
     } on FormatException {
-      throw ArgumentError.value(newPublicKey, 'newPublicKey', 'must be base64url (sync-security-v2 §2)');
+      throw ArgumentError.value(newPublicKey, 'newPublicKey', 'must be base64url (sync-security-v3 §2)');
     }
     if (decodedKey.length != 32) {
-      throw ArgumentError.value(newPublicKey, 'newPublicKey', 'must be a 32-byte Ed25519 public key (sync-security-v2 §2)');
+      throw ArgumentError.value(newPublicKey, 'newPublicKey', 'must be a 32-byte Ed25519 public key (sync-security-v3 §2)');
     }
 
     final current =
@@ -981,17 +991,17 @@ class RegistryServiceImpl implements IRegistryService {
       throw RegistryError(RegistryErrorReason.cannotRotateOwner, 'cannot rotate the owner record (§5: the owner key is not rotated by an ordinary user-registry update)');
     }
     if (target.isRemoved) {
-      // §7.1: a revocation tombstone is terminal — rotation must not
-      // resurrect a revoked identity.
-      throw RegistryError(RegistryErrorReason.userRevoked, 'user $userId is revoked; rotation must not resurrect a tombstoned record (§7.1)');
+      // sync-security-v3 §7: a revocation tombstone is terminal — rotation
+      // must not resurrect a revoked identity.
+      throw RegistryError(RegistryErrorReason.userRevoked, 'user $userId is revoked; rotation must not resurrect a tombstoned record (sync-security-v3 §7)');
     }
 
     final ownerKey = await _operatorPrivateKey(operatorId);
     final now = _hlcService.now();
-    // §6.1: the owner authorizes the new current key and records the previous
-    // key in historicalKeys (boundaries: the §6 `{}` placeholder). §6.4: the
-    // previously accepted entries stay verifiable history under the recorded
-    // key; §5: the owner signs the record and the whole file.
+    // sync-security-v3 §6: the owner authorizes the new current key and
+    // records the previous key in historicalKeys (boundaries: the §6 `{}`
+    // placeholder). Previously accepted entries stay verifiable history under
+    // the recorded key; §5: the owner signs the record and the whole file.
     final rotated = UserRecord(
       userId: target.userId,
       name: target.name,
@@ -1028,9 +1038,9 @@ class RegistryServiceImpl implements IRegistryService {
     final userKey = await _operatorPrivateKey(operatorId);
     final now = _hlcService.now();
     final existing = effective.devicesById[deviceId];
-    // v2: a device record is an allowlist entry with no key material (§2,
-    // §7). The owning user is identified by the registry file, not by a
-    // per-record field.
+    // A device record is an allowlist entry with no key material
+    // (sync-security-v3 §2, §7). The owning user is identified by the
+    // registry file, not by a per-record field.
     final unsigned = DeviceRecord(deviceId: deviceId, name: name, addedAt: existing?.addedAt ?? now, updatedAt: now, removedAt: null, signature: '');
     final signed = await _signing.signDeviceRecord(unsigned, userKey);
     final devices = [
@@ -1052,8 +1062,8 @@ class RegistryServiceImpl implements IRegistryService {
 
     final userKey = await _operatorPrivateKey(operatorId);
     final now = _hlcService.now();
-    // §7.1: revocation tombstones the record; the device stays declared in
-    // the signed registry so accepted history remains attributable.
+    // sync-security-v3 §7: revocation tombstones the record; the device stays
+    // declared in the signed registry so accepted history remains attributable.
     final tombstone = DeviceRecord(deviceId: target.deviceId, name: target.name, addedAt: target.addedAt, updatedAt: now, removedAt: now, signature: '');
     final signedTomb = await _signing.signDeviceRecord(tombstone, userKey);
     final devices = [

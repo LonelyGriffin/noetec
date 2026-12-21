@@ -4,22 +4,15 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Owner-side segment writer for sync v3 (docs/contracts/sync-transactions-v3.md
-// §8–§9, STORAGE_REDESIGN_PLAN.md §8, §12): appending a transaction logically
-// replaces the old active seal with the new transaction plus a fresh seal;
-// FINALIZATION IS NOT A RE-SIGN — the sealed file carries exactly the same
-// bytes and the same signature as the active file for one logical prefix.
-// Active→sealed is a publication/rename step only: the immutable file is the
-// same content under its sealed name, and the superseded active copy is
-// removed. Resealing is deterministic — the same logical state and key
-// always produce the same stored bytes.
+// §8–§9, §12). Appending a transaction replaces the active seal with the new
+// transaction plus a fresh seal. Active→sealed finalization is a rename step,
+// NOT a re-sign: the sealed file carries identical bytes and signature for the
+// same logical prefix. Resealing is deterministic.
 //
-// The writer is pure over bytes: every operation returns the exact file
-// content to publish. Durability and atomic publication live behind
-// [SegmentPublisher] (temp file + rename on the same filesystem, §9.1) and
-// are wired by the persistence layer — this module never touches the
-// filesystem itself. After a torn write the owner reconstructs the exact
-// transaction bytes from its durable outbox, rehashes, reseals, and
-// republishes via [SegmentOwnerWriter.reconstruct].
+// Pure over bytes: operations return the exact file content to publish;
+// atomic publication and durability live behind [SegmentPublisher] (§9.1).
+// After a torn write, [SegmentOwnerWriter.reconstruct] rebuilds the exact
+// transaction bytes from the durable outbox and deterministically reseals.
 
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
@@ -28,9 +21,8 @@ import 'package:noetec/service/crypto_service.dart';
 import 'package:noetec/systems/stream_v3_system/segment_codec.dart';
 import 'package:noetec/systems/stream_v3_system/segment_seal_codec.dart';
 
-/// Canonical segment file names within the stream directory (plan §4). The
-/// role is naming only: both files hold the same signed bytes for the same
-/// logical prefix.
+/// Canonical segment file names within the stream directory (§8). The role is
+/// naming only: both files hold the same signed bytes for the same prefix.
 String activeSegmentFileName(String segmentId) => '$segmentId.active.jsonl';
 
 String sealedSegmentFileName(String segmentId) => '$segmentId.sealed.jsonl';

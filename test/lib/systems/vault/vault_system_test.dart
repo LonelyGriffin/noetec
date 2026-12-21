@@ -3,6 +3,9 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:command_it/command_it.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/entity/device/device_identity.dart';
@@ -10,8 +13,9 @@ import 'package:noetec/entity/vault.dart';
 import 'package:noetec/service/device_service.dart';
 import 'package:noetec/service/file_system_service.dart';
 import 'package:noetec/service/id_service.dart';
-import 'package:noetec/systems/vault/vault_repository.dart';
+import 'package:noetec/systems/vault/recent_vaults_store.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
+import 'package:path/path.dart' as p;
 
 class FakeFileSystemService implements IFileSystemService {
   final Map<String, String> files = {};
@@ -107,18 +111,9 @@ class FakeFileSystemService implements IFileSystemService {
 
   @override
   Future<void> renameFileOrDirectory(String oldPath, String newPath) async {}
-
-  @override
-  Stream<FileEntry> watchDirectory(String path, {Duration pollInterval = const Duration(seconds: 5)}) => const Stream.empty();
-
-  @override
-  Future<void> appendToFile(String path, String content) async {
-    final normalized = _normalize(path);
-    files[normalized] = (files[normalized] ?? '') + content;
-  }
 }
 
-class FakeVaultRepository implements IVaultRepository {
+class FakeRecentVaultsStore implements IRecentVaultsStore {
   List<VaultEntity> _vaults = [];
 
   Exception? addToRecentError;
@@ -213,7 +208,7 @@ class FakeDeviceService implements IDeviceService {
 void main() {
   group('VaultSystem —', () {
     late FakeFileSystemService fakeFileSystem;
-    late FakeVaultRepository fakeRepository;
+    late FakeRecentVaultsStore fakeRepository;
     late FakeIdService fakeIdService;
     late FakeDeviceService fakeDeviceService;
     late VaultSystem vaultSystem;
@@ -224,7 +219,7 @@ void main() {
     setUp(() {
       Command.globalExceptionHandler = (_, _) {};
       fakeFileSystem = FakeFileSystemService();
-      fakeRepository = FakeVaultRepository();
+      fakeRepository = FakeRecentVaultsStore();
       fakeIdService = FakeIdService();
       fakeDeviceService = FakeDeviceService();
       bootstrapFailure = null;
@@ -494,12 +489,94 @@ void main() {
       }
     });
 
+    test('openVault — after moving a vault, rootPath is the actual directoryPath on POSIX', () async {
+      final movedPath = p.posix.join('/mnt', 'moved', 'vault');
+      final oldPath = p.posix.join('/home', 'old', 'vault');
+      fakeFileSystem.files[p.posix.join(movedPath, '.noetec', 'vault.json')] = jsonEncode(
+        VaultEntity(id: 'moved-id', name: 'Moved', rootPath: oldPath, createdAt: DateTime.utc(2026)).toMap(),
+      );
+
+      final opened = await vaultSystem.openVaultCommand.runAsync(movedPath);
+
+      expect(opened!.rootPath, movedPath);
+      expect(vaultSystem.currentVault.value!.rootPath, movedPath);
+      expect(fakeFileSystem.directories, contains(p.posix.join(movedPath, '.sync', 'streams')));
+      expect(fakeFileSystem.directories, contains(p.posix.join(movedPath, '.sync', 'blobs', 'sha256')));
+      expect(fakeFileSystem.directories.any((dir) => dir.startsWith(oldPath)), isFalse);
+      expect(fakeDeviceService.currentDevice, isNotNull);
+    });
+
+    test('openVault — after moving a vault, rootPath is the actual directoryPath on Windows', () async {
+      final movedPath = p.windows.join(r'C:\', 'moved', 'vault');
+      final oldPath = p.windows.join(r'D:\', 'old', 'vault');
+      final manifestKey = p.windows.join(movedPath, '.noetec', 'vault.json').replaceAll('\\', '/');
+      fakeFileSystem.files[manifestKey] = jsonEncode(VaultEntity(id: 'win-moved-id', name: 'WinMoved', rootPath: oldPath, createdAt: DateTime.utc(2026)).toMap());
+
+      final opened = await vaultSystem.openVaultCommand.runAsync(movedPath);
+
+      expect(opened!.rootPath, movedPath);
+      expect(vaultSystem.currentVault.value!.rootPath, movedPath);
+      expect(fakeDeviceService.currentDevice, isNotNull);
+    });
+
     test('closeVault — sets currentVault to null', () async {
       await vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault'));
       expect(vaultSystem.currentVault.value, isNotNull);
 
       await vaultSystem.closeVaultCommand.runAsync();
       expect(vaultSystem.currentVault.value, isNull);
+    });
+
+    test('closeVault — delivers closing synchronously and awaits slow async listeners before clearing state', () async {
+      await vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault'));
+      final slow = Completer<void>();
+      var deliveredSynchronously = false;
+      var vaultStillOpenDuringWait = false;
+      var slowFinished = false;
+      final sub = vaultSystem.closing.listen((event) {
+        deliveredSynchronously = true;
+        vaultStillOpenDuringWait = vaultSystem.currentVault.value != null;
+        event.waitFor(slow.future.then((_) => slowFinished = true));
+      });
+      addTearDown(sub.cancel);
+
+      final closeFuture = vaultSystem.closeVaultCommand.runAsync();
+      expect(deliveredSynchronously, isFalse, reason: 'command_it schedules execution asynchronously');
+
+      await pumpEventQueue();
+      expect(deliveredSynchronously, isTrue);
+      expect(vaultStillOpenDuringWait, isTrue);
+      expect(slowFinished, isFalse);
+      expect(vaultSystem.currentVault.value, isNotNull);
+
+      slow.complete();
+      await closeFuture;
+      expect(slowFinished, isTrue);
+      expect(vaultSystem.currentVault.value, isNull);
+      expect(fakeDeviceService.currentDevice, isNull);
+    });
+
+    test('closeVault — waits for all listeners on error, clears state in finally, and fails the command', () async {
+      await vaultSystem.createVaultCommand.runAsync((parentPath: '/test', vaultName: 'my-vault'));
+      final failure = StateError('session save failed');
+      final slow = Completer<void>();
+      var slowFinished = false;
+      final sub = vaultSystem.closing.listen((event) {
+        event.waitFor(Future<void>.error(failure));
+        event.waitFor(slow.future.then((_) => slowFinished = true));
+      });
+      addTearDown(sub.cancel);
+
+      final closeFuture = expectLater(vaultSystem.closeVaultCommand.runAsync(), throwsA(same(failure)));
+      await pumpEventQueue();
+      expect(slowFinished, isFalse);
+      expect(vaultSystem.currentVault.value, isNotNull);
+
+      slow.complete();
+      await closeFuture;
+      expect(slowFinished, isTrue);
+      expect(vaultSystem.currentVault.value, isNull);
+      expect(fakeDeviceService.currentDevice, isNull);
     });
 
     test('init — loads recent vaults from repository', () async {

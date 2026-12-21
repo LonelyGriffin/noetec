@@ -3,8 +3,8 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
+import 'package:noetec/entity/json_values.dart';
 import 'package:noetec/entity/page/schema/blob_reference.dart';
-import 'package:noetec/service/json_values.dart';
 
 /// One typed inline value of a block's rich-text `segments` array. The inline
 /// codec is shared with sync payloads; known and unknown inline types alike keep

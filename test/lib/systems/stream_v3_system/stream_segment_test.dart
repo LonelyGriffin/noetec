@@ -357,5 +357,26 @@ void main() {
       final result = await const SegmentCodec().readAndVerify(bytes, other, _crypto);
       expect(_rejection(result).reason, SegmentRejectionReason.wrongStream);
     });
+
+    test('explicit content:null verifies as absent content; malformed content is a typed rejection without escaping Error', () async {
+      final keys = await _crypto.deriveIdentityKeyPair(Uint8List(32));
+      final request = SegmentReadRequest(streamId: _streamId, segmentId: 'seg-null', publicKeyBase64Url: keys.publicKeyBase64Url, sealedFile: false, expectedStartSeq: 1);
+
+      Future<List<int>> signLine(String line) async {
+        final prefix = [...utf8.encode(line), 0x0A];
+        final seal = await const SegmentSealCodec().sign(prefix, keys.privateKeyBase64Url, _crypto);
+        return [...prefix, ...const SegmentSealCodec().encodeLine(seal), 0x0A];
+      }
+
+      final nullContentLine = _goldenFile.replaceFirst('"content":[{"text":"hello 1","type":"text"}]', '"content":null').split('\n').first;
+      final validResult = await const SegmentCodec().readAndVerify(await signLine(nullContentLine), request, _crypto);
+      expect(validResult, isA<SegmentReadValid>());
+      expect(((validResult as SegmentReadValid).segment.transactions.single.changes.single as CreateBlockChange).content, isNull);
+
+      final badContentLine = _goldenFile.replaceFirst('"content":[{"text":"hello 1","type":"text"}]', '"content":42').split('\n').first;
+      final invalidResult = await const SegmentCodec().readAndVerify(await signLine(badContentLine), request, _crypto);
+      expect(invalidResult, isA<SegmentReadInvalid>());
+      expect((invalidResult as SegmentReadInvalid).rejection.reason, SegmentRejectionReason.malformedTransaction);
+    });
   });
 }

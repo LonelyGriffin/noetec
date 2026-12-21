@@ -3,15 +3,15 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Merge-state → index snapshot (STORAGE_REDESIGN_PLAN.md этап 6,
+// Merge-state → index snapshot (ADR-0015,
 // docs/decisions/0015-local-sqlite-index.md). A pure, synchronous
 // projection of one merge-state into the replaceable rows of
 // `.noetec/cache/index.sqlite`: the LIVE DISPLAYED block state (never a
 // materialization of query results into the tree), stable IDs, structural
 // parent and owning page, typed properties with head-version provenance,
 // typed references (occurrences, not second parents), permanent tombstones,
-// conflicts, blob references with local availability, transactions, and
-// view-scoped placements.
+// conflicts, blob references with local availability, and view-scoped
+// placements.
 //
 // The indexer is deterministic: it reads only merge-state (order-independent
 // by contract), so any two devices with the same verified transaction set
@@ -103,8 +103,8 @@ final class MergeStateIndexer {
   }
 
   /// The index rows of ONE block of [state] (the per-block unit of the
-  /// incremental apply). Deriving a block reads only that block's families
-  /// and the ancestor chain of its displayed placement.
+  /// incremental apply). Deriving a block reads only that block's field
+  /// states and the ancestor chain of its displayed placement.
   BlockIndexRows indexBlock(MergeState state, String blockId, {Set<String> availableBlobs = const {}}) {
     final block = state.blocks[blockId]!;
     final properties = <IndexProperty>[];
@@ -126,10 +126,10 @@ final class MergeStateIndexer {
     // -------------------------------------------------------- properties
     final propKeys = block.props.keys.toList()..sort();
     for (final key in propKeys) {
-      final family = block.props[key]!;
-      if (family.headKeys.length == 1) {
-        final headKey = family.headKeys.first;
-        final value = family.versions[headKey]!.value;
+      final fieldState = block.props[key]!;
+      if (fieldState.headKeys.length == 1) {
+        final headKey = fieldState.headKeys.first;
+        final value = fieldState.versions[headKey]!.value;
         if (identical(value, propDeleted)) {
           properties.add(IndexProperty(blockId: blockId, key: key, value: null, version: null, conflicted: false, deleted: true));
         } else {
@@ -140,14 +140,14 @@ final class MergeStateIndexer {
         // versions live in the conflicts row.
         properties.add(IndexProperty(blockId: blockId, key: key, value: null, version: null, conflicted: true, deleted: false));
       }
-      // Reference-typed property → a typed occurrence (§5), only when it
+      // Reference-typed property → a typed occurrence (ADR-0011), only when it
       // holds a single displayed block ID and the SOURCE is part of the
       // displayed tree (retired/isolated blocks never produce refs).
       final resolved = properties.last;
       if (!retired && !isolated && !resolved.conflicted && !resolved.deleted && state.schemas.isReferenceProperty(key) && resolved.value is String) {
         references.add(IndexReference(sourceBlockId: blockId, target: resolved.value as String, kind: 'property-ref', ordinal: references.length));
       }
-      // View-scoped placements (invariant 9): props.viewPlacement:<viewId>.
+      // View-scoped placements (ADR-0011): props.viewPlacement:<viewId>.
       // Only displayed blocks carry view state, like references.
       if (!retired && !isolated && !resolved.conflicted && !resolved.deleted && key.startsWith(viewPlacementPropPrefix) && resolved.value is Map<String, Object?>) {
         viewPlacements.add(IndexViewPlacement(viewId: key.substring(viewPlacementPropPrefix.length), blockId: blockId, dataJson: _encode(resolved.value)));
@@ -273,19 +273,19 @@ final class MergeStateIndexer {
       }
       final parent = state.displayedParent(current);
       if (parent == null) {
-        final family = state.blocks[current]?.type;
-        final type = family == null ? null : _singleHeadValue(family);
+        final typeState = state.blocks[current]?.type;
+        final type = typeState == null ? null : _singleHeadValue(typeState);
         return type == 'page' ? current : null;
       }
       current = parent;
     }
   }
 
-  Object? _singleHeadValue(ValueMergeState family) {
-    if (family.headKeys.length != 1) {
+  Object? _singleHeadValue(FieldMergeState fieldState) {
+    if (fieldState.headKeys.length != 1) {
       return null;
     }
-    return family.versions[family.headKeys.first]?.value;
+    return fieldState.versions[fieldState.headKeys.first]?.value;
   }
 
   static String _encode(Object? value) => utf8.decode(canonicalJson.encode(value));

@@ -92,7 +92,7 @@ final class IndexLoadMergeStateCacheCommand extends IndexWorkerCommand {
 /// seq 1). Runs the rebuilder on the worker isolate, restores cached remote
 /// positions from the index first, and persists the advanced positions back
 /// — the position cache only ever moves together with a successful merge
-/// (§10).
+/// (sync-transactions-v3 §10).
 final class IndexRebuildFromJournalCommand extends IndexWorkerCommand {
   IndexRebuildFromJournalCommand({required this.segmentsByStream, this.availableBlobs = const {}});
 
@@ -366,9 +366,9 @@ final class IndexWorkerHandler {
       if (block == null || block.identityConflicted) {
         continue;
       }
-      for (final (field, family) in block.fieldFamilies) {
-        if (family.headKeys.length > 1) {
-          final conflict = FieldConflict(blockId: blockId, field: field, versions: [for (final headKey in family.headKeys) family.versions[headKey]!]);
+      for (final (field, fieldState) in block.versionedFields) {
+        if (fieldState.headKeys.length > 1) {
+          final conflict = FieldConflict(blockId: blockId, field: field, versions: [for (final headKey in fieldState.headKeys) fieldState.versions[headKey]!]);
           conflicts.add(
             IndexConflict(
               kind: 'field',
@@ -396,7 +396,7 @@ final class IndexWorkerHandler {
   IndexRebuildSummary _rebuildFromJournal(Map<StreamId, List<VerifiedSegment>> segmentsByStream, Set<String> availableBlobs) {
     final store = _require;
 
-    // Restore the cached remote verification positions (§10): they are the
+    // Restore the cached remote verification positions (sync-transactions-v3 §10): they are the
     // rollback-protection knowledge, so a content rebuild preserves them.
     // After an index deletion they are simply absent — the accepted risk:
     // the device may then accept an older correctly signed history.
@@ -475,6 +475,9 @@ final class IsolateIndexRunner implements IndexRunner {
   StreamSubscription<dynamic>? _subscription;
   StreamSubscription<dynamic>? _errorSubscription;
   StreamSubscription<dynamic>? _exitSubscription;
+  ReceivePort? _responsePort;
+  ReceivePort? _errorPort;
+  ReceivePort? _exitPort;
 
   /// Spawns the worker isolate and completes the startup handshake.
   /// [handshakeTimeout] bounds the wait for the isolate's command port, so
@@ -509,6 +512,10 @@ final class IsolateIndexRunner implements IndexRunner {
 
     final runner = IsolateIndexRunner._(isolate, commands);
     final responsePort = ReceivePort();
+    runner
+      .._responsePort = responsePort
+      .._errorPort = errors
+      .._exitPort = exits;
     runner._subscription = responsePort.listen(runner._dispatch);
     commands.send(responsePort.sendPort);
 
@@ -568,6 +575,9 @@ final class IsolateIndexRunner implements IndexRunner {
     await _subscription?.cancel();
     await _errorSubscription?.cancel();
     await _exitSubscription?.cancel();
+    _responsePort?.close();
+    _errorPort?.close();
+    _exitPort?.close();
     _isolate?.kill(priority: Isolate.immediate);
     _isolate = null;
     _failAll(StateError('index worker isolate was disposed'), StackTrace.current);

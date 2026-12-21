@@ -7,7 +7,7 @@ import 'package:noetec/entity/hlc.dart';
 
 import 'registry_record.dart';
 
-/// A user entry in the user registry (docs/archive/contracts/sync-security-v2.md §5).
+/// A user entry in the user registry (docs/contracts/sync-security-v3.md §5).
 ///
 /// Wire keys (camelCase, exactly as the spec shows): `userId`, `name`,
 /// `publicKey`, `historicalKeys`, `permissions`, `updatedAt`, `removedAt`,
@@ -68,7 +68,7 @@ final class UserRecord implements RegistryRecord {
   @override
   String get recordId => userId;
 
-  /// The full v2 wire form of the record (`historicalKeys` and `permissions`
+  /// The full wire form of the record (`historicalKeys` and `permissions`
   /// are always emitted, `removedAt` is the JSON token `null` when unset —
   /// nulls are never omitted).
   @override
@@ -92,9 +92,9 @@ final class UserRecord implements RegistryRecord {
     return map;
   }
 
-  /// Parses a **v2** wire record; a v1 record is rejected because it lacks
-  /// the required `historicalKeys` and `permissions` members. Malformed
-  /// `historicalKeys` data is rejected.
+  /// Parses a wire record; records lacking the required `historicalKeys`
+  /// and `permissions` members are rejected, as is malformed
+  /// `historicalKeys` data.
   factory UserRecord.fromWireMap(Map<String, dynamic> json) {
     return UserRecord(
       userId: _string(json, 'userId'),
@@ -109,7 +109,7 @@ final class UserRecord implements RegistryRecord {
   }
 }
 
-/// A device entry in a per-user device registry (docs/archive/contracts/sync-security-v2.md §7).
+/// A device entry in a per-user device registry (docs/contracts/sync-security-v3.md §7).
 ///
 /// A device has **no independent authorization key** (§2): the wire record
 /// carries only `deviceId`, `name`, `addedAt`, `updatedAt`, `removedAt`,
@@ -151,7 +151,7 @@ final class DeviceRecord implements RegistryRecord {
   @override
   String get recordId => deviceId;
 
-  /// The full v2 wire form (`removedAt` is the JSON token `null` when unset).
+  /// The full wire form (`removedAt` is the JSON token `null` when unset).
   @override
   Map<String, dynamic> toWireMap() => {
     'deviceId': deviceId,
@@ -171,8 +171,7 @@ final class DeviceRecord implements RegistryRecord {
     return map;
   }
 
-  /// Parses a **v2** wire record; a v1 record is rejected because it lacks
-  /// the required v2 members.
+  /// Parses a wire record; records lacking the required members are rejected.
   factory DeviceRecord.fromWireMap(Map<String, dynamic> json) {
     return DeviceRecord(
       deviceId: _string(json, 'deviceId'),
@@ -185,7 +184,7 @@ final class DeviceRecord implements RegistryRecord {
   }
 }
 
-/// The user registry: `.sync/users.json` (docs/archive/contracts/sync-security-v2.md §5).
+/// The user registry: `.sync/users.json` (docs/contracts/sync-security-v3.md §5).
 ///
 /// Whole-file signature by the **owner's** user key over the canonical JSON
 /// of the file without its top-level `signature` field, retaining the
@@ -266,10 +265,10 @@ final class UserRegistry {
   }
 
   /// Structural validation independent of signatures
-  /// (docs/archive/contracts/sync-security-v2.md §5): user ids unique, the owner
-  /// record must exist, and the version must be 2. The version is checked
-  /// last so that structural problems are reported for what they are rather
-  /// than masked by the format-version error.
+  /// (docs/contracts/sync-security-v3.md §5): user ids unique, the owner
+  /// record must exist, and the registry format version must be 2. The
+  /// version is checked last so that structural problems are reported for
+  /// what they are rather than masked by the format-version error.
   void validate() {
     final seen = <String>{};
     UserRecord? ownerRecord;
@@ -291,7 +290,7 @@ final class UserRegistry {
 }
 
 /// A per-user device registry: `.sync/devices/<userId>.json`
-/// (docs/archive/contracts/sync-security-v2.md §7).
+/// (docs/contracts/sync-security-v3.md §7).
 ///
 /// Whole-file signature by the **owning user's** current key over the
 /// canonical JSON of the file without its top-level `signature` field. The
@@ -372,10 +371,10 @@ final class DeviceRegistry {
   }
 
   /// Structural validation independent of signatures
-  /// (docs/archive/contracts/sync-security-v2.md §7): device IDs unique within the
-  /// file and the version must be 2. The version is checked last so that
-  /// structural problems are reported for what they are rather than masked
-  /// by the format-version error.
+  /// (docs/contracts/sync-security-v3.md §7): device IDs unique within the
+  /// file and the registry format version must be 2. The version is checked
+  /// last so that structural problems are reported for what they are rather
+  /// than masked by the format-version error.
   void validate() {
     final seen = <String>{};
     for (final device in devices) {

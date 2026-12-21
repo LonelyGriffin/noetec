@@ -4,24 +4,24 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // The save pipeline facade over the sync v3 runtime
-// (STORAGE_REDESIGN_PLAN.md этап 7, §12, docs/contracts/sync-transactions-v3.md
-// §12, 02-page-editing-and-saving.spec "Unsaved editing base"):
+// (docs/contracts/sync-transactions-v3.md §12, ADR-0016):
 //
 // editor action → durable unsaved-branch WAL (BranchWalRecord in
-// `.noetec/state.sqlite`) → SyncV3System.publishSave (outbox → CAS blobs →
+// `.noetec/state.sqlite`) → VaultRuntimeAdapter.publishSave (outbox → CAS blobs →
 // signed journal → merge/index → complete) → branch re-base and clean state.
 //
 // The branch stays attached to its ORIGINAL BlockSaveBase: remote updates
 // never rebase it, and a save builds its transaction from the original base
 // versions through SaveTransactionBuilder (changed fields only, created IDs,
-// staged deletes, placements/order keys). saveAll builds ONE vault-wide
-// transaction. A save is only reported clean after the full §12 chain
-// completed; anything earlier is recovery pending, not loss and not success.
+// deletions derived from base/current, placements/order keys). saveAll builds ONE vault-wide
+// transaction. A save is reported clean only after the full §12 chain
+// completes; anything earlier is recovery pending.
 
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
+import 'package:noetec/entity/json_values.dart';
 import 'package:noetec/entity/page/block/block.dart';
 import 'package:noetec/entity/page/block/text/text.dart';
 import 'package:noetec/entity/page/block/text/text_segment.dart';
@@ -33,11 +33,21 @@ import 'package:noetec/systems/page_system/page_system.dart';
 import 'package:noetec/systems/persistence_system/v3/branch_wal_record.dart';
 import 'package:noetec/systems/sync_v3_system/merge_engine.dart';
 import 'package:noetec/systems/sync_v3_system/save_transaction_builder.dart';
-import 'package:noetec/systems/sync_v3_system/sync_v3_system.dart';
+import 'package:noetec/systems/sync_v3_system/vault_runtime_adapter.dart';
 import 'package:noetec/systems/vault/closing_event.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
 
 enum PageSaveState { clean, dirty, saving, error }
+
+final class _PageSaveSession {
+  const _PageSaveSession({required this.page, required this.branch, required this.notifier, required this.generation, required this.revision});
+
+  final PageEntity? page;
+  final UnsavedEditorBranch branch;
+  final ValueNotifier<PageSaveInfo>? notifier;
+  final int generation;
+  final int revision;
+}
 
 final class PageSaveInfo {
   final PageSaveState state;
@@ -62,7 +72,7 @@ final class PageSaveInfo {
 }
 
 class PersistenceSystem {
-  PersistenceSystem({required PageSystem pageSystem, required SyncV3System sync, required VaultSystem vaultSystem})
+  PersistenceSystem({required PageSystem pageSystem, required VaultRuntimeAdapter sync, required VaultSystem vaultSystem})
     : _pageSystem = pageSystem,
       _sync = sync,
       _vaultSystem = vaultSystem {
@@ -70,23 +80,25 @@ class PersistenceSystem {
     _pageClosedSub = _pageSystem.pageClosed.listen(_onPageClosed);
     _pageCreatedSub = _pageSystem.pageCreated.listen(_onPageCreated);
     _pageSystem.pageRecoveryHandler = _recoverBranch;
-    _roundsSub = _sync.rounds.listen(_onRound);
+    _changesSub = _sync.changes.listen(_onChanges);
     _closingSub = _vaultSystem.closing.listen(_onClosing);
   }
 
   static final Logger _log = Logger('PersistenceSystem');
 
   final PageSystem _pageSystem;
-  final SyncV3System _sync;
+  final VaultRuntimeAdapter _sync;
   final VaultSystem _vaultSystem;
-  final SyncV3MergeEngine _engine = SyncV3MergeEngine();
+  final MergeEngine _engine = MergeEngine();
   final Map<String, ValueNotifier<PageSaveInfo>> _saveStates = {};
   final Map<String, UnsavedEditorBranch> _branches = {};
+  final Map<String, int> _branchGenerations = {};
+  final Map<String, int> _branchRevisions = {};
   final Map<String, Timer> _branchTimers = {};
   final Set<String> _branchRecoveryBlocked = {};
   StreamSubscription<String>? _pageClosedSub;
   StreamSubscription<String>? _pageCreatedSub;
-  StreamSubscription<SyncV3Round>? _roundsSub;
+  StreamSubscription<VaultChangesEvent>? _changesSub;
   StreamSubscription<ClosingEvent>? _closingSub;
 
   /// Saves are serialized: seq numbers, outbox records, and branch re-bases
@@ -150,10 +162,8 @@ class PersistenceSystem {
     return result;
   }
 
-  void _onAction(PageEditAction action) {
+  void _onAction(String pageId, PageEditAction action) {
     if (_sync.writerState == null) return;
-    final pageId = _pageSystem.activePageId.value;
-    if (pageId == null) return;
     final page = _pageSystem.openPages[pageId];
     if (page == null) return;
     if (_branchRecoveryBlocked.contains(pageId)) return;
@@ -168,6 +178,7 @@ class PersistenceSystem {
         return;
       }
       _branches[pageId] = branch;
+      _branchGenerations[pageId] = (_branchGenerations[pageId] ?? 0) + 1;
     }
 
     switch (action) {
@@ -177,35 +188,40 @@ class PersistenceSystem {
         break;
     }
 
-    // State-based WAL: the branch records the FULL current editor state, so
-    // replay after a restart reproduces exactly this session — including
-    // every created block ID (carried by the actions above) — and no replay
-    // path ever generates a random ID. Deletions are NOT staged per action:
-    // they are derived deterministically from the base-current diff at save
-    // time and at recovery, so a deleted block can never resurrect on replay.
-    //
-    // Structural parents are expressed in SYNC terms: a root-level block of
-    // the editor model belongs to the page root block in merge-state, so its
-    // save-state parent is the page id (matching BlockSaveBase.captureFrom).
-    branch.current
-      ..clear()
-      ..addAll(_snapshotPage(page, branch));
+    // State-based WAL: records the FULL current editor state and created IDs
+    // so restart replay never generates random IDs. Deletions are derived from
+    // the base-current diff at save/recovery time rather than staged per action.
+    // A root-level editor block's save parent is the page root block in
+    // merge-state (matching BlockSaveBase.captureFrom).
+    try {
+      final snapshot = _snapshotPage(page, branch);
+      branch.current
+        ..clear()
+        ..addAll(snapshot);
+    } on StateError catch (error) {
+      _log.warning('cannot snapshot page $pageId into the branch WAL: $error');
+      return;
+    }
+    _branchRevisions[pageId] = (_branchRevisions[pageId] ?? 0) + 1;
     markDirty(pageId);
     _scheduleBranchPersist(pageId);
   }
 
   /// The full rich-text content value of a block: every segment carries its
   /// wire inline type and all unknown fields, so ref/blob/unknown inlines
-  /// and non-text types survive an unrelated text edit byte-for-byte.
-  List<Object?> _contentOf(TextBlockEntity block) => [
-    for (final segment in block.segments)
-      <String, Object?>{
-        'type': segment.extraFields['type'] as String? ?? 'text',
-        'text': segment.text,
-        for (final entry in segment.extraFields.entries)
-          if (entry.key != 'type') entry.key: entry.value,
-      },
-  ];
+  /// and non-text types survive an unrelated text edit byte-for-byte. A block
+  /// with `content: null` ([TextBlockEntity.hasContent] == false) stays null.
+  List<Object?>? _contentOf(TextBlockEntity block) => block.hasContent
+      ? [
+          for (final segment in block.segments)
+            <String, Object?>{
+              'type': segment.extraFields['type'] as String? ?? 'text',
+              'text': segment.text,
+              for (final entry in segment.extraFields.entries)
+                if (entry.key != 'type') entry.key: entry.value,
+            },
+        ]
+      : null;
 
   /// Rebuilds the editor segments of a content value, preserving each
   /// inline's wire type and unknown fields (inverse of [_contentOf]).
@@ -231,17 +247,141 @@ class PersistenceSystem {
     return 'paragraph';
   }
 
+  /// Indices of blocks whose base sibling ranks already form a strictly
+  /// increasing sequence in the current sibling order. Base ranks reflect the
+  /// full saved order (orderKey, placement version transaction ID, capture
+  /// order), so equal-key siblings keep their keys on a plain text edit, while
+  /// an explicit swap of equal-key siblings marks the swapped block as moved.
+  static List<int> _stationaryIndices(List<({String key, int rank})?> basePositions) {
+    final tails = <int>[];
+    final previous = List<int>.filled(basePositions.length, -1);
+    for (var i = 0; i < basePositions.length; i++) {
+      final pos = basePositions[i];
+      if (pos == null) continue;
+      var lo = 0;
+      var hi = tails.length;
+      while (lo < hi) {
+        final mid = (lo + hi) ~/ 2;
+        if (basePositions[tails[mid]]!.rank < pos.rank) {
+          lo = mid + 1;
+        } else {
+          hi = mid;
+        }
+      }
+      if (lo > 0) previous[i] = tails[lo - 1];
+      if (lo == tails.length) {
+        tails.add(i);
+      } else {
+        tails[lo] = i;
+      }
+    }
+    final result = <int>[];
+    for (var i = tails.isEmpty ? -1 : tails.last; i != -1; i = previous[i]) {
+      result.add(i);
+    }
+    return result.reversed.toList();
+  }
+
+  /// Deterministic, evenly spaced, strictly increasing keys for a sibling
+  /// group when no key can be inserted (e.g. before `a`, between `a` and `aa`,
+  /// or equal keys). Fixed-width base-26 encoding keeps lexicographic order
+  /// equal to numeric order and leaves headroom for future inserts at any
+  /// group size.
+  static List<String> _balancedOrderKeys(int count) {
+    if (count <= 0) return const [];
+    var width = 2;
+    var capacity = 26 * 26;
+    while (capacity < (count + 1) * 16) {
+      width++;
+      capacity *= 26;
+    }
+    final result = <String>[];
+    for (var i = 0; i < count; i++) {
+      var value = ((i + 1) * capacity) ~/ (count + 1);
+      final chars = List<String>.filled(width, 'a');
+      for (var pos = width - 1; pos >= 0; pos--) {
+        chars[pos] = FractionalOrderKeys.alphabet[value % 26];
+        value ~/= 26;
+      }
+      result.add(chars.join());
+    }
+    return result;
+  }
+
   List<BlockSaveState> _snapshotPage(PageEntity page, UnsavedEditorBranch branch) {
     final baseById = {for (final entry in branch.base) entry.blockId: entry};
     final result = <BlockSaveState>[];
 
     void walk(List<BlockEntity> siblings, String? parentId, String syncParentId) {
+      final baseSiblings = <({BlockSaveBase base, int index})>[
+        for (var i = 0; i < branch.base.length; i++)
+          if (branch.base[i].parentId == syncParentId) (base: branch.base[i], index: i),
+      ];
+      baseSiblings.sort((a, b) {
+        final keyA = a.base.orderKey;
+        final keyB = b.base.orderKey;
+        final byKey = keyA.isEmpty || keyB.isEmpty ? keyA.compareTo(keyB) : FractionalOrderKeys.compare(keyA, keyB);
+        if (byKey != 0) return byKey;
+        final txA = a.base.baseFor('placement').firstOrNull?.transactionId;
+        final txB = b.base.baseFor('placement').firstOrNull?.transactionId;
+        if (txA != null && txB != null) {
+          final byTx = txA.compareTo(txB);
+          if (byTx != 0) return byTx;
+        }
+        return a.index.compareTo(b.index);
+      });
+      final rankById = {for (var i = 0; i < baseSiblings.length; i++) baseSiblings[i].base.blockId: i};
+
+      final basePositions = <({String key, int rank})?>[
+        for (final sibling in siblings)
+          if (baseById[sibling.id] case final base? when base.parentId == syncParentId && base.orderKey.isNotEmpty && rankById[sibling.id] != null)
+            (key: base.orderKey, rank: rankById[sibling.id]!)
+          else
+            null,
+      ];
+      final baseKeys = [for (final pos in basePositions) pos?.key];
+      final stationary = List<bool>.filled(siblings.length, false);
+      for (final index in _stationaryIndices(basePositions)) {
+        stationary[index] = true;
+      }
+
+      final resolvedKeys = List<String?>.filled(siblings.length, null);
       String? previousKey;
-      for (final sibling in siblings) {
-        final orderKey = FractionalOrderKeys.between(previousKey, null);
-        previousKey = orderKey;
+      var needsRebalance = false;
+      for (var i = 0; i < siblings.length; i++) {
+        if (stationary[i]) {
+          resolvedKeys[i] = baseKeys[i];
+          previousKey = baseKeys[i];
+          continue;
+        }
+        String? nextStationaryKey;
+        for (var j = i + 1; j < siblings.length; j++) {
+          if (stationary[j]) {
+            nextStationaryKey = baseKeys[j];
+            break;
+          }
+        }
+        try {
+          final key = FractionalOrderKeys.between(previousKey, nextStationaryKey);
+          resolvedKeys[i] = key;
+          previousKey = key;
+        } on OrderKeyException {
+          needsRebalance = true;
+          break;
+        }
+      }
+      if (needsRebalance) {
+        final balanced = _balancedOrderKeys(siblings.length);
+        for (var i = 0; i < siblings.length; i++) {
+          resolvedKeys[i] = balanced[i];
+        }
+      }
+
+      for (var i = 0; i < siblings.length; i++) {
+        final sibling = siblings[i];
+        final orderKey = resolvedKeys[i]!;
+        final base = baseById[sibling.id];
         if (sibling is TextBlockEntity) {
-          final base = baseById[sibling.id];
           result.add(
             BlockSaveState(
               blockId: sibling.id,
@@ -258,10 +398,15 @@ class PersistenceSystem {
               orderKey: orderKey,
             ),
           );
+        } else {
+          // An unsupported block kind the editor cannot interpret must keep
+          // its saved state verbatim rather than dropping out of the snapshot
+          // (which would be misread as a deletion).
+          if (base == null) {
+            throw StateError('unsupported block ${sibling.id} has no saved base to preserve');
+          }
+          result.add(BlockSaveState(blockId: sibling.id, type: base.type, content: base.content, props: base.props, parentId: syncParentId, orderKey: orderKey));
         }
-        // Recurse even when the node itself is not serializable by the
-        // current editor adapter: descendants of a non-text block still
-        // belong to the page and must not drop out of the snapshot.
         walk(sibling.children, sibling.id, sibling.id);
       }
     }
@@ -275,16 +420,18 @@ class PersistenceSystem {
     _branchTimers[pageId] = Timer(_branchPersistDelay, () => _persistBranch(pageId));
   }
 
-  Future<void> _persistBranch(String pageId) async {
+  Future<void> _persistBranch(String pageId, {UnsavedEditorBranch? expectedBranch}) async {
     _branchTimers.remove(pageId)?.cancel();
     final branch = _branches[pageId];
     final store = _sync.writerState;
     if (branch == null || store == null) return;
-    if (branch.current.isEmpty && branch.deletes.isEmpty) return;
+    if (expectedBranch != null && !identical(branch, expectedBranch)) return;
     try {
       final record = BranchWalRecord.fromEditorBranch(pageId, branch);
       store.saveBranch(record);
-      _sync.restoredBranches[pageId] = record;
+      if (identical(_branches[pageId], branch)) {
+        _sync.restoredBranches[pageId] = record;
+      }
     } on Object catch (error, stackTrace) {
       _log.severe('failed to persist the durable branch WAL for $pageId', error, stackTrace);
     }
@@ -314,6 +461,8 @@ class PersistenceSystem {
       final branch = record.toEditorBranch();
       _applyBranchToModel(pageId, record);
       _branches[pageId] = branch;
+      _branchGenerations[pageId] = (_branchGenerations[pageId] ?? 0) + 1;
+      _branchRevisions[pageId] = (_branchRevisions[pageId] ?? 0) + 1;
       markDirty(pageId);
     } on Object catch (error, stackTrace) {
       _log.severe('failed to restore the durable branch of $pageId', error, stackTrace);
@@ -321,22 +470,16 @@ class PersistenceSystem {
     }
   }
 
-  /// Replays a restored branch ONTO the saved page model: current states
-  /// replace block contents (creating blocks that were created after the
-  /// base), and every base block missing from the current state leaves the
-  /// tree (removing a block removes its children with it). Deletes are
-  /// derived deterministically from the base-current diff — including when
-  /// the record carries no explicit deletes — so a deleted block can never
-  /// resurrect on replay. The record carries every created ID, so the
-  /// replayed model is byte-identical to the original session — nothing here
-  /// generates identities.
+  /// Replays a restored branch onto the saved page model: current states
+  /// replace block contents and every base block missing from current leaves
+  /// the tree. Deletes come from the base-current diff plus any explicit
+  /// record deletes so a deleted block never resurrects on replay. Created IDs
+  /// come from the record; replay generates no identities.
   void _applyBranchToModel(String pageId, BranchWalRecord record) {
     final page = _pageSystem.openPages[pageId];
     if (page == null) return;
-    final currentById = {for (final state in record.current) state.blockId: state};
 
-    // Deleted blocks first: the flat base-current diff plus any explicit
-    // staged deletes from the record.
+    // Apply deletions before rebuilding the tree parent-first.
     final deleted = _deletedIds(record.base, record.current, const {}).followedBy([for (final delete in record.deletes) delete.blockId]);
     for (final blockId in deleted) {
       if (page.blocks.containsKey(blockId)) {
@@ -344,40 +487,74 @@ class PersistenceSystem {
       }
     }
 
-    // Upsert the recorded current states in document order. The sync parent
-    // of a root-level block is the page root itself; the editor model keeps
-    // root blocks parentless.
-    for (final state in record.current) {
-      final existing = page.blocks[state.blockId];
-      final segments = _segmentsOfContent(state.content);
-      final editorParentId = state.parentId == pageId ? null : state.parentId;
-      if (existing is TextBlockEntity) {
-        existing.segments.replaceRange(0, existing.segments.length, segments.isEmpty ? [const TextSegment(text: '')] : segments);
+    // BranchWalRecord sorts current states by blockId, so children can precede
+    // parents; reuse existing entities when structural fields are unchanged.
+    final currentById = {for (final state in record.current) state.blockId: state};
+    final existingById = Map<String, BlockEntity>.of(page.blocks);
+    for (final block in existingById.values) {
+      if (block is TextBlockEntity) {
+        block.children.clear();
       } else {
-        final block = TextBlockEntity(
-          id: state.blockId,
-          parentId: editorParentId,
-          segments: segments.isEmpty ? [const TextSegment(text: '')] : segments,
-          props: state.props.isEmpty ? null : Map.of(state.props),
-          wireType: _wireTypeOf(state.blockId),
-        );
-        // Insert at the order-key sorted position among its siblings.
-        final siblings = editorParentId == null ? page.rootBlocks : (page.blocks[editorParentId]?.children ?? page.rootBlocks);
-        var index = siblings.length;
-        if (state.orderKey.isNotEmpty) {
-          var before = 0;
-          for (final sibling in siblings) {
-            final siblingState = currentById[sibling.id];
-            final siblingKey = siblingState?.orderKey;
-            if (siblingKey != null && FractionalOrderKeys.compare(siblingKey, state.orderKey) < 0) {
-              before++;
-            }
-          }
-          index = before;
-        }
-        page.addBlockAt(block, index);
+        // A non-text block keeps opaque descendants that have no saved state
+        // in the record; only re-indexed children are re-attached below.
+        block.children.removeWhere((child) => currentById.containsKey(child.id));
       }
     }
+    page.rootBlocks.clear();
+    page.blocks.clear();
+
+    final byParent = <String, List<BlockSaveState>>{};
+    for (final state in record.current) {
+      final parentKey = state.parentId ?? pageId;
+      byParent.putIfAbsent(parentKey, () => []).add(state);
+    }
+    for (final siblings in byParent.values) {
+      siblings.sort((a, b) {
+        if (a.orderKey.isEmpty || b.orderKey.isEmpty) return a.orderKey.compareTo(b.orderKey);
+        final byKey = FractionalOrderKeys.compare(a.orderKey, b.orderKey);
+        return byKey != 0 ? byKey : a.blockId.compareTo(b.blockId);
+      });
+    }
+
+    final attached = <String>{};
+    void attach(String parentKey, String? editorParentId, List<BlockEntity> target) {
+      for (final state in byParent[parentKey] ?? const <BlockSaveState>[]) {
+        if (!attached.add(state.blockId)) continue;
+        final existing = existingById.remove(state.blockId);
+        if (existing != null && existing is! TextBlockEntity) {
+          target.add(existing);
+          page.blocks[existing.id] = existing;
+          attach(state.blockId, existing.id, existing.children);
+          continue;
+        }
+        final hasContent = state.content != null;
+        final segments = _segmentsOfContent(state.content);
+        final normalizedSegments = segments.isEmpty ? [const TextSegment(text: '')] : segments;
+        final props = state.props.isEmpty ? null : Map<String, Object?>.of(state.props);
+        final wireType = state.type.isNotEmpty ? state.type : _wireTypeOf(state.blockId);
+        final TextBlockEntity block;
+        if (existing is TextBlockEntity &&
+            existing.hasContent == hasContent &&
+            existing.wireType == wireType &&
+            existing.parentId == editorParentId &&
+            jsonDeepEquals(existing.props, props)) {
+          existing.segments.replaceRange(0, existing.segments.length, normalizedSegments);
+          block = existing;
+        } else {
+          existing?.dispose();
+          block = TextBlockEntity(id: state.blockId, parentId: editorParentId, segments: normalizedSegments, props: props, wireType: wireType, hasContent: hasContent);
+        }
+        target.add(block);
+        page.blocks[block.id] = block;
+        attach(state.blockId, block.id, block.children);
+      }
+    }
+
+    attach(pageId, null, page.rootBlocks);
+    for (final orphaned in existingById.values) {
+      if (!page.blocks.containsKey(orphaned.id)) orphaned.dispose();
+    }
+    page.notifyStructureChanged();
   }
 
   /// The deleted block IDs of a base-current diff: every saved block missing
@@ -441,11 +618,16 @@ class PersistenceSystem {
     return run;
   }
 
+  bool _isCurrentSaveSession(String pageId, _PageSaveSession session) =>
+      identical(_pageSystem.openPages[pageId], session.page) && identical(_branches[pageId], session.branch) && identical(_saveStates[pageId], session.notifier);
+
   Future<void> _savePagesNow(List<String> pageIds) async {
     final dirty = pageIds.where((id) => _saveStates[id]?.value.state == PageSaveState.dirty || _branches.containsKey(id)).toList();
     if (dirty.isEmpty) return;
+    final saveNotifiers = <String, ValueNotifier<PageSaveInfo>>{};
     for (final pageId in dirty) {
       final notifier = saveStateOf(pageId);
+      saveNotifiers[pageId] = notifier;
       if (_branchRecoveryBlocked.contains(pageId)) {
         notifier.value = notifier.value.copyWith(
           state: PageSaveState.error,
@@ -472,6 +654,7 @@ class PersistenceSystem {
       final deletes = <DeleteIntent>[];
       final savedPages = <String>[];
       final builtBranches = <String, UnsavedEditorBranch>{};
+      final sessions = <String, _PageSaveSession>{};
 
       for (final pageId in dirty) {
         if (_branchRecoveryBlocked.contains(pageId)) continue;
@@ -482,6 +665,13 @@ class PersistenceSystem {
         // and the branch WAL; they are never part of this transaction.
         final live = page != null ? _snapshotPage(page, branch) : branch.current;
         builtBranches[pageId] = branch;
+        sessions[pageId] = _PageSaveSession(
+          page: page,
+          branch: branch,
+          notifier: saveNotifiers[pageId],
+          generation: _branchGenerations[pageId] ?? 0,
+          revision: _branchRevisions[pageId] ?? 0,
+        );
 
         final liveIds = {for (final state in live) state.blockId};
         // A created block that was deleted again never enters the journal.
@@ -506,6 +696,7 @@ class PersistenceSystem {
         // Nothing actually changed relative to the base: drop the branch and
         // report clean without touching the journal.
         for (final pageId in savedPages) {
+          if (!_isCurrentSaveSession(pageId, sessions[pageId]!)) continue;
           await _finishCleanSave(pageId);
         }
         return;
@@ -515,25 +706,42 @@ class PersistenceSystem {
       await _sync.publishSave(changes: changes, affectedBlockIds: affected, txId: txId);
 
       // Full §12 success (markComplete has run). Re-base each saved page on
-      // the merged state and reconcile the branch with the SNAPSHOT BOUNDARY:
-      // edits dispatched while the save was in flight were never part of the
-      // transaction — they stay dirty above the fresh base, and their only
-      // durable copy is the branch WAL. Pages without such edits get their
-      // durable branch REMOVED; nothing already saved replays after a restart.
+      // the merged state. Edits dispatched after the snapshot boundary stay
+      // dirty above the fresh base with their branch WAL; clean pages have
+      // their durable branch removed so restart replays nothing.
       final schemas = _sync.mergeState.schemas;
       for (final pageId in savedPages) {
+        final session = sessions[pageId]!;
+        if (!_isCurrentSaveSession(pageId, session)) {
+          // A newer editing session was created (close + reopen) during the
+          // await: its branch, WAL, and notifier belong to that session even
+          // if it has since been closed again.
+          if ((_branchGenerations[pageId] ?? 0) != session.generation) continue;
+          // An edit after the snapshot (flushed on close or by the debounce)
+          // advanced the branch revision: the durable WAL now holds edits
+          // beyond this transaction and must stay recoverable.
+          if ((_branchRevisions[pageId] ?? 0) != session.revision) continue;
+          // Closed during the save with no intervening edits and never
+          // reopened: closing is NOT an editor delete. Drop the covered WAL.
+          if (_pageSystem.openPages[pageId] == null && _branches[pageId] == null) {
+            try {
+              store.deleteBranch(pageId);
+              _sync.restoredBranches.remove(pageId);
+            } on Object catch (error) {
+              _log.warning('failed to drop the durable branch of $pageId closed during its save', error);
+            }
+          }
+          continue;
+        }
         final notifier = _saveStates[pageId];
         try {
           final page = _pageSystem.openPages[pageId];
           if (page == null) {
-            // Closed while the save was in flight: closing is NOT an editor
-            // delete. The save fully completed, so drop the covered branch
-            // WITHOUT re-basing through an empty current — that would
-            // fabricate a whole-page deletion (a rejected delete change
-            // poisoning the outbox forever). The save-state notifier was
-            // disposed by the close and is never touched here. If the page
-            // was already reopened, openPages holds the new entity and the
-            // normal snapshot-boundary path below applies.
+            // Closed while the save was in flight without being reopened:
+            // closing is NOT an editor delete. The save fully completed, so
+            // drop the covered branch WITHOUT re-basing through an empty
+            // current — that would fabricate a whole-page deletion (a
+            // rejected delete change poisoning the outbox forever).
             _branches.remove(pageId);
             try {
               store.deleteBranch(pageId);
@@ -608,7 +816,7 @@ class PersistenceSystem {
     } catch (error) {
       for (final pageId in dirty) {
         final notifier = _saveStates[pageId];
-        if (notifier == null || _saveStates[pageId] != notifier) continue;
+        if (notifier == null || !identical(notifier, saveNotifiers[pageId])) continue;
         if (notifier.value.state == PageSaveState.saving) {
           final recoveryNote = _sync.recoveryPending.value ? ' The journal part of the save is durable; the app will finish it automatically after a restart.' : '';
           notifier.value = notifier.value.copyWith(state: PageSaveState.error, lastError: '$error$recoveryNote');
@@ -635,24 +843,24 @@ class PersistenceSystem {
     }
   }
 
-  // --------------------------------------------------------- remote rounds
+  // -------------------------------------------------------- remote changes
 
-  void _onRound(SyncV3Round round) {
-    unawaited(_applyRemoteRound(round));
+  void _onChanges(VaultChangesEvent event) {
+    unawaited(_applyRemoteChanges(event));
   }
 
-  Future<void> _applyRemoteRound(SyncV3Round round) async {
+  Future<void> _applyRemoteChanges(VaultChangesEvent event) async {
     // Provably retired page roots are no longer readable. A clean open
     // page closes; a page with unsaved edits keeps them (never rebased, no
     // data loss either way) and stays open as the explicit state.
-    for (final pageId in round.removedPageIds) {
+    for (final pageId in event.removedPageIds) {
       final page = _pageSystem.openPages[pageId];
       if (page == null) continue;
       final hasBranch = _branches[pageId]?.current.isNotEmpty ?? false;
       if (hasBranch) continue;
       _pageSystem.closePage(pageId);
     }
-    for (final pageId in round.affectedPageIds) {
+    for (final pageId in event.affectedPageIds) {
       final notifier = _saveStates[pageId];
       final state = notifier?.value.state ?? PageSaveState.clean;
       final hasBranch = _branches[pageId]?.current.isNotEmpty ?? false;
@@ -676,7 +884,10 @@ class PersistenceSystem {
 
   void _onPageClosed(String pageId) {
     // Flush the durable WAL (the branch stays recoverable after a restart).
-    unawaited(_persistBranch(pageId));
+    final closingBranch = _branches[pageId];
+    if (closingBranch != null) {
+      unawaited(_persistBranch(pageId, expectedBranch: closingBranch));
+    }
     _branchTimers.remove(pageId)?.cancel();
     _branches.remove(pageId);
     _branchRecoveryBlocked.remove(pageId);
@@ -702,6 +913,8 @@ class PersistenceSystem {
       }
       _saveStates.clear();
       _branches.clear();
+      _branchGenerations.clear();
+      _branchRevisions.clear();
       _branchRecoveryBlocked.clear();
     }
   }
@@ -713,14 +926,16 @@ class PersistenceSystem {
 
   Future<void> _flushAllBranches() async {
     for (final pageId in _branches.keys.toList()) {
-      await _persistBranch(pageId);
+      final branch = _branches[pageId];
+      if (branch == null) continue;
+      await _persistBranch(pageId, expectedBranch: branch);
     }
   }
 
   Future<void> dispose() async {
     await _pageClosedSub?.cancel();
     await _pageCreatedSub?.cancel();
-    await _roundsSub?.cancel();
+    await _changesSub?.cancel();
     await _closingSub?.cancel();
     if (_pageSystem.pageRecoveryHandler == _recoverBranch) {
       _pageSystem.pageRecoveryHandler = null;
@@ -736,6 +951,8 @@ class PersistenceSystem {
     }
     _saveStates.clear();
     _branches.clear();
+    _branchGenerations.clear();
+    _branchRevisions.clear();
     _branchRecoveryBlocked.clear();
   }
 }

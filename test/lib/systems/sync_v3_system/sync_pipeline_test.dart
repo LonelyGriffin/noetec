@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Stage-4 critical-path integration: real two-folder sync through
+// Critical-path integration: real two-folder sync through
 // FileSyncTransport (docs/contracts/sync-transactions-v3.md §10, §14;
 // spec 03). Covers the good path in both directions, live active growth,
 // stale rollback (fork suspension without regression), torn/partial
@@ -35,14 +35,14 @@ import 'package:noetec/systems/sync_v3_system/sync_rebuild.dart';
 import 'package:noetec/systems/sync_v3_system/sync_transport.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../helpers/journal_test_vault.dart';
 import 'sync_v3_harness.dart';
-import 'sync_v3_stage4_harness.dart';
 
 void main() {
   late Directory temp;
 
   setUp(() async {
-    temp = await Directory.systemTemp.createTemp('noetec-stage4-');
+    temp = await Directory.systemTemp.createTemp('noetec-sync-pipeline-');
   });
 
   tearDown(() async {
@@ -53,7 +53,16 @@ void main() {
   /// (skipped during sync); tests that publish streamA2 from vault A need
   /// an own-stream id that is not one of the published streams.
   Future<
-    ({TestVault a, TestVault b, SyncPipeline bFromA, SyncPipeline aFromB, MergeState stateB, MergeState stateA, StreamPositionTracker trackerB, StreamPositionTracker trackerA})
+    ({
+      TestJournalVault a,
+      TestJournalVault b,
+      SyncPipeline bFromA,
+      SyncPipeline aFromB,
+      MergeState stateB,
+      MergeState stateA,
+      StreamPositionTracker trackerB,
+      StreamPositionTracker trackerA,
+    })
   >
   twoVaults({StreamId? bOwnStreamId}) async {
     final registries = await buildRegistries();
@@ -103,7 +112,7 @@ void main() {
     final v = await twoVaults();
     await v.a.publishActive(streamA1, buildTransactions(streamA1, 'page-1', 3));
 
-    final round1 = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round1 = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round1.failures, isEmpty, reason: round1.failures.map((f) => f.toString()).join('; '));
     expect(round1.appliedTransactions, 3);
     expect(v.stateB.blocks['page-1'], isNotNull);
@@ -111,13 +120,13 @@ void main() {
 
     // B publishes its own stream; A syncs it.
     await v.b.publishActive(streamA2, buildTransactions(streamA2, 'page-2', 2));
-    final round2 = await v.aFromB.syncOnce(v.stateA, v.trackerA);
+    final round2 = await v.aFromB.runRound(v.stateA, v.trackerA);
     expect(round2.failures, isEmpty);
     expect(round2.appliedTransactions, 2);
     expect(v.stateA.blocks['page-2'], isNotNull);
 
     // Repeat rounds are no-ops (duplicate delivery is idempotent, §10).
-    final round3 = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round3 = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round3.appliedTransactions, 0);
     expect(round3.streams.single.status, StreamSyncStatus.upToDate);
     expect(v.stateB.transactions.length, 3);
@@ -126,7 +135,7 @@ void main() {
   test('live active growth: appended transactions arrive without a reset', () async {
     final v = await twoVaults();
     await v.a.publishActive(streamA1, buildTransactions(streamA1, 'page-1', 2));
-    final round1 = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round1 = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round1.appliedTransactions, 2);
     expect(v.trackerB.positionOf(streamA1)!.isActiveHead, isTrue);
 
@@ -138,7 +147,7 @@ void main() {
     }
     await IoSegmentPublisherForTest.publish(v.a, streamA1, 'seg-0001', bytes);
 
-    final round2 = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round2 = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round2.failures, isEmpty, reason: round2.failures.map((f) => f.toString()).join('; '));
     expect(round2.appliedTransactions, 2, reason: 'only the new suffix applies');
     expect(v.stateB.transactions.length, 4);
@@ -151,7 +160,7 @@ void main() {
     final txs = buildTransactions(streamA1, 'page-1', 3);
     await v.a.publishActive(streamA1, txs);
 
-    final round1 = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round1 = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round1.appliedTransactions, 3);
     expect(v.trackerB.positionOf(streamA1)!.lastVerifiedSeq, 3);
 
@@ -165,7 +174,7 @@ void main() {
     }
     await File(p.join(v.a.streamDir(streamA1), activeSegmentFileName('seg-0001'))).writeAsBytes(oldBytes);
 
-    final round2 = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round2 = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round2.streams.single.status, StreamSyncStatus.suspended);
     expect(v.trackerB.isSuspended(streamA1), isTrue);
     // Local verified state did not regress: all three transactions remain.
@@ -181,7 +190,7 @@ void main() {
 
     // Torn final line: drop the trailing LF.
     await file.writeAsBytes(full.sublist(0, full.length - 1));
-    final round = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round.appliedTransactions, 0);
     expect(v.stateB.transactions, isEmpty);
     expect(round.failures.any((failure) => failure.reason.contains('torn') || failure.reason.contains('LF')), isTrue);
@@ -192,7 +201,7 @@ void main() {
     final txs = buildTransactions(streamA1, 'page-1', 8);
     await v.a.publishSealed(streamA1, txs.sublist(0, 2), segmentId: 'seg-0001');
     await v.a.publishSealed(streamA1, txs.sublist(4, 6), segmentId: 'seg-0002');
-    final round = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round.failures, isNotEmpty);
     expect(round.appliedTransactions, 0);
     expect(v.stateB.transactions, isEmpty);
@@ -203,10 +212,10 @@ void main() {
     final v = await twoVaults();
     // userB--devX has no registry records at all.
     final foreignKeys = await crypto.generateEd25519KeyPair();
-    final foreignVault = TestVaultForForeign(v.a, (publicKeyBase64Url: foreignKeys.publicKeyBase64Url, privateKeyBase64Url: foreignKeys.privateKeyBase64Url));
+    final foreignVault = ForeignJournalVault(v.a, (publicKeyBase64Url: foreignKeys.publicKeyBase64Url, privateKeyBase64Url: foreignKeys.privateKeyBase64Url));
     await foreignVault.publishActive(streamBX, buildTransactions(streamBX, 'page-x', 1));
 
-    final round = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round.appliedTransactions, 0);
     expect(v.stateB.transactions, isEmpty);
     expect(round.streams.any((summary) => summary.status == StreamSyncStatus.unauthorized), isTrue);
@@ -221,7 +230,7 @@ void main() {
     full[full.length - 3] = full[full.length - 3] == 0x61 ? 0x62 : 0x61; // corrupt the seal line
     await file.writeAsBytes(full);
 
-    final round = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round.appliedTransactions, 0);
     expect(v.stateB.transactions, isEmpty);
     expect(round.failures, isNotEmpty);
@@ -233,7 +242,7 @@ void main() {
     final txs = buildTransactions(streamA1, 'page-1', 4);
     await v.a.publishActive(streamA1, txs.sublist(0, 2), segmentId: 'seg-0001');
 
-    final round1 = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round1 = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round1.appliedTransactions, 2);
     expect(v.trackerB.positionOf(streamA1)!.isActiveHead, isTrue);
 
@@ -244,7 +253,7 @@ void main() {
     await File(p.join(v.a.streamDir(streamA1), activeSegmentFileName('seg-0001'))).delete();
     await v.a.publishActive(streamA1, txs.sublist(2), segmentId: 'seg-0002');
 
-    final round2 = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round2 = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round2.failures, isEmpty, reason: round2.failures.map((f) => f.toString()).join('; '));
     expect(round2.appliedTransactions, 2);
     expect(v.stateB.transactions.length, 4);
@@ -261,7 +270,7 @@ void main() {
     await v.a.publishSealed(streamA1, txs.sublist(0, 2), segmentId: 'seg-0001');
     await v.a.publishActive(streamA1, txs.sublist(2, 4), segmentId: 'seg-0002');
 
-    final round1 = await bFromA.syncOnce(v.stateB, v.trackerB);
+    final round1 = await bFromA.runRound(v.stateB, v.trackerB);
     expect(round1.failures, isEmpty, reason: round1.failures.map((f) => f.toString()).join('; '));
     expect(round1.appliedTransactions, 4);
     expect(v.trackerB.positionOf(streamA1)!.segmentId, 'seg-0002');
@@ -271,7 +280,7 @@ void main() {
     // file at/above the cached frontier is the head itself (re-verified to
     // detect growth); everything below it stays unread.
     counting.fetches.clear();
-    final round2 = await bFromA.syncOnce(v.stateB, v.trackerB);
+    final round2 = await bFromA.runRound(v.stateB, v.trackerB);
     expect(round2.appliedTransactions, 0);
     expect(round2.streams.single.status, StreamSyncStatus.upToDate);
     expect(counting.fetches, [
@@ -288,7 +297,7 @@ void main() {
     await IoSegmentPublisherForTest.publish(v.a, streamA1, 'seg-0002', bytes);
 
     counting.fetches.clear();
-    final round3 = await bFromA.syncOnce(v.stateB, v.trackerB);
+    final round3 = await bFromA.runRound(v.stateB, v.trackerB);
     expect(round3.failures, isEmpty, reason: round3.failures.map((f) => f.toString()).join('; '));
     expect(round3.appliedTransactions, 1, reason: 'only the new suffix applies');
     expect(v.trackerB.positionOf(streamA1)!.lastVerifiedSeq, 5);
@@ -300,7 +309,7 @@ void main() {
     final future = DateTime.now().millisecondsSinceEpoch + 10 * 60 * 1000;
     await v.a.publishActive(streamA1, buildTransactions(streamA1, 'page-1', 2, futureMs: future));
 
-    final round = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round.appliedTransactions, 2, reason: 'drift never excludes a transaction (§9.1)');
     expect(round.driftWarnings, hasLength(1));
     expect(round.driftWarnings.single.transactionId.canonical, endsWith('#2'));
@@ -310,7 +319,7 @@ void main() {
   test('canonical snapshot of the synced state is byte-identical across devices', () async {
     final v = await twoVaults();
     await v.a.publishActive(streamA1, buildTransactions(streamA1, 'page-1', 3));
-    await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    await v.bFromA.runRound(v.stateB, v.trackerB);
 
     // A replays its own journal locally (rebuild path on device A).
     final rebuiltA = MergeState();
@@ -343,7 +352,7 @@ void main() {
     final txB1 = fieldTx(streamA2, 1, 'page-1', [ValueVersionId(txA1.txId, 0)], ChangeList.text('from B'), [txA1.txId], 1700000002000);
     await v.a.publishActive(streamA2, [txB1]);
 
-    final round1 = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round1 = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round1.appliedTransactions, 0);
     expect(round1.streams.single.status, isNot(StreamSyncStatus.advanced));
     expect(v.trackerB.positionOf(streamA2), isNull, reason: 'position advances only with a successful merge');
@@ -351,7 +360,7 @@ void main() {
 
     // The missing causal parent arrives.
     await v.a.publishActive(streamA1, [txA1]);
-    final round2 = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round2 = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round2.failures, isEmpty, reason: round2.failures.map((f) => f.toString()).join('; '));
     expect(round2.appliedTransactions, 2);
     expect(v.trackerB.positionOf(streamA1)!.lastVerifiedSeq, 1);
@@ -369,7 +378,7 @@ void main() {
     );
     final tx2 = fieldTx(streamA1, 2, 'page-1', [ValueVersionId(tx1.txId, 0)], ChangeList.text('v2'), [tx1.txId], 1700000001020);
     await v.a.publishActive(streamA1, [tx1, tx2]);
-    final round1 = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round1 = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round1.appliedTransactions, 2);
     expect(v.trackerB.positionOf(streamA1)!.lastVerifiedSeq, 2);
 
@@ -385,7 +394,7 @@ void main() {
     final tx4 = fieldTx(streamA1, 4, 'page-2', [ValueVersionId(txA2.txId, 0)], ChangeList.text('p2 v2'), [tx3.txId, txA2.txId], 1700000001040);
     await v.a.publishActive(streamA1, [tx1, tx2, tx3, tx4]);
 
-    final round2 = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round2 = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round2.appliedTransactions, 1, reason: 'only seq 3 merges');
     expect(round2.failures, isNotEmpty);
     expect(round2.streams.single.status, isNot(StreamSyncStatus.advanced));
@@ -397,13 +406,13 @@ void main() {
     // the position stays put and the next round completes the retry —
     // still without any reset.
     await v.a.publishActive(streamA2, [txA2]);
-    final round3 = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round3 = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round3.streams.firstWhere((summary) => summary.streamId == streamA1).status, isNot(StreamSyncStatus.advanced));
     expect(v.trackerB.positionOf(streamA1)!.lastVerifiedSeq, 2);
     expect(v.stateB.transactions.length, 4, reason: "tx1-3 plus the newly delivered parent");
     expect(v.stateB.transactions.containsKey(tx4.txId.canonical), isFalse);
 
-    final round4 = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round4 = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round4.failures, isEmpty, reason: round4.failures.map((f) => f.toString()).join('; '));
     expect(v.stateB.transactions.length, 5);
     expect(v.stateB.transactions.containsKey(tx4.txId.canonical), isTrue);
@@ -439,10 +448,10 @@ void main() {
     final state = MergeState();
     final tracker = StreamPositionTracker();
 
-    final foreign = TestVaultForForeign(a, (publicKeyBase64Url: userBKeys.publicKeyBase64Url, privateKeyBase64Url: userBKeys.privateKeyBase64Url));
+    final foreign = ForeignJournalVault(a, (publicKeyBase64Url: userBKeys.publicKeyBase64Url, privateKeyBase64Url: userBKeys.privateKeyBase64Url));
     await foreign.publishActive(streamBX, buildTransactions(streamBX, 'page-x', 1));
 
-    final round = await pipeline.syncOnce(state, tracker);
+    final round = await pipeline.runRound(state, tracker);
     expect(round.appliedTransactions, 0);
     expect(state.transactions, isEmpty);
     expect(round.streams.single.status, StreamSyncStatus.unauthorized);
@@ -454,7 +463,7 @@ void main() {
     await v.a.publishActive(streamA1, buildTransactions(streamA1, 'page-1', 1), segmentId: 'seg-0001');
     await v.a.publishActive(streamA1, buildTransactions(streamA1, 'page-2', 1), segmentId: 'seg-0002');
 
-    final round = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round.appliedTransactions, 0);
     expect(v.stateB.transactions, isEmpty);
     expect(v.trackerB.positionOf(streamA1), isNull);
@@ -467,9 +476,9 @@ void main() {
     final future = DateTime.now().millisecondsSinceEpoch + 10 * 60 * 1000;
     await v.a.publishActive(streamA1, buildTransactions(streamA1, 'page-1', 2, futureMs: future));
 
-    final round1 = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round1 = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round1.driftWarnings, hasLength(1));
-    final round2 = await v.bFromA.syncOnce(v.stateB, v.trackerB);
+    final round2 = await v.bFromA.runRound(v.stateB, v.trackerB);
     expect(round2.driftWarnings, isEmpty, reason: 'the same transaction is never re-warned between rounds');
   });
 
@@ -488,7 +497,7 @@ void main() {
     );
 
     await a.publishActive(streamA1, buildTransactions(streamA1, 'page-1', 2));
-    final round1 = await pipeline.syncOnce(stateB, trackerB);
+    final round1 = await pipeline.runRound(stateB, trackerB);
     expect(round1.appliedTransactions, 2, reason: round1.failures.map((f) => f.toString()).join('; '));
 
     // Newer verified revision revokes dev1: the next round refuses it.
@@ -501,19 +510,19 @@ void main() {
       ],
     );
     await installRegistries(b, revoked.usersJson, revoked.deviceJsons);
-    final round2 = await pipeline.syncOnce(stateB, trackerB);
+    final round2 = await pipeline.runRound(stateB, trackerB);
     expect(round2.streams.single.status, StreamSyncStatus.unauthorized, reason: 'revocation must be picked up by the refresh');
 
     // An OLDER revision that still shows dev1 as active must not roll the
     // accepted (newer, revoked) registries back (§7).
     final older = await buildRegistries(revisionMs: 1700000000050);
     await installRegistries(b, older.usersJson, older.deviceJsons);
-    final round3 = await pipeline.syncOnce(stateB, trackerB);
+    final round3 = await pipeline.runRound(stateB, trackerB);
     expect(round3.streams.single.status, StreamSyncStatus.unauthorized, reason: 'an older revision never replaces accepted newer authorization');
 
     // users.json gone: fail closed, local state untouched.
     await File(p.join(b.syncRoot, 'users.json')).delete();
-    final round4 = await pipeline.syncOnce(stateB, trackerB);
+    final round4 = await pipeline.runRound(stateB, trackerB);
     expect(round4.appliedTransactions, 0);
     expect(round4.failures.any((failure) => failure.reason.contains('fails closed')), isTrue);
     expect(stateB.transactions.length, 2, reason: 'local data is preserved');
@@ -536,7 +545,7 @@ void main() {
       registries: await loadRegistries(vault),
       historyResolver: (state, pending) => throw StateError('parent stream is not delivered'),
     );
-    final result = await pipeline.syncOnce(MergeState(), StreamPositionTracker());
+    final result = await pipeline.runRound(MergeState(), StreamPositionTracker());
     expect(result, isNotNull);
     expect(result.failures.map((failure) => failure.reason).join('\n'), contains('causal history unavailable'));
     expect(result.streams.where((summary) => summary.streamId == streamA1).single.lastVerifiedSeq, 1);
@@ -546,7 +555,7 @@ void main() {
 
 /// Publishes exact bytes for the active file (used by the growth tests).
 final class IoSegmentPublisherForTest {
-  static Future<void> publish(TestVault vault, StreamId stream, String segmentId, List<int> bytes) async {
+  static Future<void> publish(TestJournalVault vault, StreamId stream, String segmentId, List<int> bytes) async {
     await vault.writeFile(p.join(vault.streamDir(stream), activeSegmentFileName(segmentId)), bytes);
   }
 }

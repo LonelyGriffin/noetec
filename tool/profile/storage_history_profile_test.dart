@@ -3,12 +3,11 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Storage history profile (simplified architecture, этап 6): reproducible
-// measurements of the production pipeline on a long history — REAL
-// Stage7Device / WriterStateStore / segments / seals / merge / warm cache /
-// Ed25519 / filesystem, not an abstract benchmark. No checkpoints: bootstrap
-// and catch-up are the full verified replay / the cached-frontier catch-up
-// of the simplified model.
+// Storage history profile: reproducible measurements of the production
+// pipeline on a long history — REAL RuntimeTestDevice / WriterStateStore /
+// segments / seals / merge / warm cache / Ed25519 / filesystem, not an
+// abstract benchmark. No checkpoints: bootstrap and catch-up are the full
+// verified replay / the cached-frontier catch-up of the journal model.
 //
 // Run (NOT part of the ordinary `flutter test`, the directory is outside test/):
 //
@@ -26,41 +25,24 @@
 
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/entity/device/device_identity.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/user/user_identity.dart';
-import 'package:noetec/service/canonical_json.dart';
 import 'package:noetec/service/crypto_service.dart';
 import 'package:noetec/systems/stream_v3_system/segment_codec.dart';
-import 'package:noetec/systems/sync_v3_system/merge_engine.dart';
 import 'package:noetec/systems/sync_v3_system/merge_state.dart';
-import 'package:noetec/systems/sync_v3_system/save_transaction_builder.dart';
+import 'package:noetec/systems/sync_v3_system/sync_area_watcher.dart';
 import 'package:noetec/systems/sync_v3_system/sync_discovery.dart';
-import 'package:noetec/systems/sync_v3_system/sync_pipeline.dart';
 import 'package:noetec/systems/sync_v3_system/sync_rebuild.dart';
 import 'package:noetec/systems/sync_v3_system/sync_transport.dart';
-import 'package:noetec/systems/sync_v3_system/sync_v3_system.dart' show SegmentFileBytesLoader;
-import 'package:noetec/systems/sync_v3_system/sync_v3_watcher.dart';
+import 'package:noetec/systems/sync_v3_system/vault_runtime_adapter.dart' show SegmentFileBytesLoader;
 import 'package:path/path.dart' as p;
 
-import '../../test/lib/systems/sync_v3_system/stage7_harness.dart';
-import '../../test/lib/systems/sync_v3_system/sync_v3_stage4_harness.dart' show buildRegistries, createVault, dev1, dev2;
+import '../../test/helpers/journal_test_vault.dart' show buildRegistries, createVault, dev1, dev2, userA;
+import '../../test/helpers/vault_runtime_harness.dart';
 
 const _historySaves = 1200;
-
-/// A convergence fingerprint of a merge-state: SHA-256 of the canonical
-/// snapshot bytes.
-String _stateFingerprint(MergeState state) => sha256.convert(canonicalJson.encode(state.canonicalSnapshot(includeCoveredMetadata: false))).toString();
-
-Future<String> _welcomeBlockId(Stage7Device dev) async {
-  final state = dev.sync.mergeState;
-  final pageId = state.blocks.entries
-      .firstWhere((entry) => entry.value.type.headKeys.length == 1 && entry.value.type.versions[entry.value.type.headKeys.first]?.value == 'page')
-      .key;
-  return SyncV3MergeEngine().orderedChildren(state, pageId).single;
-}
 
 Future<({int files, int bytes})> _dirStats(String root) async {
   var files = 0;
@@ -76,29 +58,6 @@ Future<({int files, int bytes})> _dirStats(String root) async {
   return (files: files, bytes: bytes);
 }
 
-Future<void> _appendEdit(Stage7Device dev, String blockId, int seq) async {
-  final store = dev.sync.writerState!;
-  final streamId = dev.streamId;
-  final txId = TransactionId(streamId, store.ownHead.lastSeq + 1);
-  final base = dev.sync.captureBase(blockId);
-  final changes = SaveTransactionBuilder(schemas: dev.sync.mergeState.schemas).buildChanges(
-    txId: txId,
-    base: [base],
-    current: [
-      BlockSaveState(
-        blockId: blockId,
-        type: 'paragraph',
-        content: [
-          {'type': 'text', 'text': 'history line $seq: ${'x' * 160}'},
-        ],
-        parentId: base.parentId,
-        orderKey: base.orderKey,
-      ),
-    ],
-  );
-  await dev.sync.publishSave(changes: changes, affectedBlockIds: [blockId], txId: txId);
-}
-
 /// The structural compactness contract of the simplified merge-state: value
 /// records exist only for heads (placement exempt — its tiny structural
 /// values back the display fallbacks), covered versions carry causal
@@ -106,7 +65,7 @@ Future<void> _appendEdit(Stage7Device dev, String blockId, int seq) async {
 /// full changes.
 void _assertCompactMergeState(MergeState state) {
   for (final block in state.blocks.values) {
-    for (final (field, family) in block.families) {
+    for (final (field, family) in block.allVersionedFields) {
       expect(family.headKeys.every(family.versions.containsKey), isTrue, reason: 'every head holds a value record ($field of ${block.blockId})');
       if (family.evictCoveredValues) {
         expect(family.versions.length, family.headKeys.length, reason: 'only heads hold value records ($field of ${block.blockId})');
@@ -146,12 +105,12 @@ final class _CountingTransport implements SyncTransport {
   Future<Stream<List<int>>?> openBlob(String hash) => _inner.openBlob(hash);
 }
 
-Future<void> _settleStartup(Stage7Device device, String expectedFingerprint) async {
+Future<void> _settleStartup(RuntimeTestDevice device, String expectedFingerprint) async {
   final deadline = DateTime.now().add(const Duration(minutes: 3));
   while (DateTime.now().isBefore(deadline)) {
-    if (!device.sync.isSyncRoundRunning && _stateFingerprint(device.sync.mergeState) == expectedFingerprint) {
+    if (!device.sync.isSyncRoundRunning && mergeStateFingerprint(device.sync.mergeState) == expectedFingerprint) {
       final cached = await device.index.loadMergeStateCache();
-      if (cached != null && _stateFingerprint(cached) == expectedFingerprint) {
+      if (cached != null && mergeStateFingerprint(cached) == expectedFingerprint) {
         return;
       }
     }
@@ -160,8 +119,8 @@ Future<void> _settleStartup(Stage7Device device, String expectedFingerprint) asy
   final cached = await device.index.loadMergeStateCache();
   throw StateError(
     'startup did not settle for ${device.vaultRootPath}: status=${device.sync.status.value}, '
-    'liveMatch=${_stateFingerprint(device.sync.mergeState) == expectedFingerprint}, '
-    'cachedMatch=${cached != null && _stateFingerprint(cached) == expectedFingerprint}, '
+    'liveMatch=${mergeStateFingerprint(device.sync.mergeState) == expectedFingerprint}, '
+    'cachedMatch=${cached != null && mergeStateFingerprint(cached) == expectedFingerprint}, '
     'roundRunning=${device.sync.isSyncRoundRunning}, recovery=${device.sync.recoveryError.value}, failures=${device.sync.lastFailures.value}',
   );
 }
@@ -169,7 +128,7 @@ Future<void> _settleStartup(Stage7Device device, String expectedFingerprint) asy
 void main() {
   test('storage history profile: save cost, sizes, compactness, cold/warm/new-device, round, watcher', () async {
     final tempDir = await Directory.systemTemp.createTemp('noetec-storage-profile-');
-    final devices = <Stage7Device>[];
+    final devices = <RuntimeTestDevice>[];
     addTearDown(() async {
       for (final dev in devices) {
         await dev.dispose();
@@ -181,10 +140,10 @@ void main() {
     final registries = await buildRegistries();
     final vault = await createVault(Directory(tempDir.path), 'vault', registries.usersJson, registries.deviceJsons, registries.ownerKeys);
 
-    Future<Stage7Device> bindA({SyncTransport Function(String syncRoot)? transportFactory, SegmentFileBytesLoader? segmentFileBytesLoader}) => Stage7Device.bind(
+    Future<RuntimeTestDevice> bindA({SyncTransport Function(String syncRoot)? transportFactory, SegmentFileBytesLoader? segmentFileBytesLoader}) => RuntimeTestDevice.bind(
       vault.root,
       isVaultCreation: true,
-      user: UserIdentity(userId: userAId, name: 'Owner', publicKey: registries.ownerKeys.publicKeyBase64Url),
+      user: UserIdentity(userId: userA, name: 'Owner', publicKey: registries.ownerKeys.publicKeyBase64Url),
       privateKey: registries.ownerKeys.privateKeyBase64Url,
       device: DeviceIdentity(uuid: dev1, name: 'Device 1', createdAt: DateTime(2026), lastHlc: null),
       ownerPublicKey: registries.ownerKeys.publicKeyBase64Url,
@@ -198,10 +157,10 @@ void main() {
     // ---- Phase 1: build the history, measuring per-save cost --------------
     var devA = await bindA();
     devices.add(devA);
-    final blockId = await _welcomeBlockId(devA);
+    final blockId = await welcomeBlockId(devA.sync);
     for (var i = 1; i <= _historySaves; i++) {
       final sw = Stopwatch()..start();
-      await _appendEdit(devA, blockId, i);
+      await saveContentEdit(devA, blockId, 'history line $i: ${'x' * 160}');
       sw.stop();
       totalSaveMs += sw.elapsedMicroseconds / 1000.0;
       if (i == 10 || i == 50 || i == 100 || i == 200 || i == 400 || i == 600 || i == 800 || i == 1000 || i == 1200) {
@@ -222,12 +181,12 @@ void main() {
     var heads = 0;
     var historicalRecords = 0;
     for (final block in stateA.blocks.values) {
-      for (final (_, family) in block.families) {
+      for (final (_, family) in block.allVersionedFields) {
         heads += family.headKeys.length;
         historicalRecords += family.historical.length;
       }
     }
-    final fingerprintA = _stateFingerprint(stateA);
+    final fingerprintA = mergeStateFingerprint(stateA);
     final gapsAfterBuild = devA.sync.historyCoverageGap.value.length;
 
     // ---- Phase 2: cold bootstrap of a NEW device against the journal ------
@@ -237,9 +196,9 @@ void main() {
     final vaultB = await createVault(Directory(tempDir.path), 'vaultB', registries.usersJson, registries.deviceJsons, registries.ownerKeys);
     final bTransport = _CountingTransport(FileSyncTransport(remoteSyncRoot: devA.syncRootPath));
     var sw = Stopwatch()..start();
-    final devB = await Stage7Device.bind(
+    final devB = await RuntimeTestDevice.bind(
       vaultB.root,
-      user: UserIdentity(userId: userAId, name: 'Owner', publicKey: registries.ownerKeys.publicKeyBase64Url),
+      user: UserIdentity(userId: userA, name: 'Owner', publicKey: registries.ownerKeys.publicKeyBase64Url),
       privateKey: registries.ownerKeys.privateKeyBase64Url,
       device: DeviceIdentity(uuid: dev2, name: 'Device 2', createdAt: DateTime(2026), lastHlc: null),
       ownerPublicKey: registries.ownerKeys.publicKeyBase64Url,
@@ -253,7 +212,7 @@ void main() {
     sw.stop();
     final newDeviceMs = sw.elapsedMilliseconds;
     final appliedOnBootstrap = devB.sync.mergeState.transactions.length;
-    expect(_stateFingerprint(devB.sync.mergeState), fingerprintA, reason: 'the new device converges to the publisher state byte-for-byte');
+    expect(mergeStateFingerprint(devB.sync.mergeState), fingerprintA, reason: 'the new device converges to the publisher state byte-for-byte');
     expect(devB.sync.writerState!.ownHead.lastSeq, 0, reason: 'a joined device starts its own stream at 0; it never re-publishes the fetched history');
 
     // ---- Phase 3: warm restart of A with counting reads --------------------
@@ -275,7 +234,7 @@ void main() {
     await _settleStartup(devA, fingerprintA);
     sw.stop();
     final warmRestartMs = sw.elapsedMilliseconds;
-    expect(_stateFingerprint(devA.sync.mergeState), fingerprintA, reason: 'the warm cache restores exactly the same state');
+    expect(mergeStateFingerprint(devA.sync.mergeState), fingerprintA, reason: 'the warm cache restores exactly the same state');
     expect(localReads.where((name) => name.endsWith('.sealed.jsonl')), isEmpty, reason: 'warm restart never reads sealed history below the cached head');
 
     // ---- Phase 4: one ordinary sync round on the warm device --------------
@@ -284,23 +243,15 @@ void main() {
     sw = Stopwatch()..start();
     // Await a genuinely executed round (the bind's own round may still be
     // in flight; coalesced requests return null and are retried).
-    SyncRoundResult? ordinaryRound;
-    final roundDeadline = DateTime.now().add(const Duration(seconds: 60));
-    while (ordinaryRound == null && DateTime.now().isBefore(roundDeadline)) {
-      ordinaryRound = await devA.sync.runSyncRound();
-      if (ordinaryRound == null) {
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-      }
-    }
+    final ordinaryRound = await runIdleSyncRound(devA, timeout: const Duration(seconds: 60));
     sw.stop();
     final roundMs = sw.elapsedMilliseconds;
-    expect(ordinaryRound, isNotNull);
-    expect(ordinaryRound!.appliedTransactions, 0);
+    expect(ordinaryRound.appliedTransactions, 0);
     expect(aTransport.fetches.where((name) => name.contains('.sealed.')), isEmpty, reason: 'an ordinary round never re-reads sealed history below the cached head');
 
     // ---- Phase 5: one save after the warm restart --------------------------
     sw = Stopwatch()..start();
-    await _appendEdit(devA, blockId, _historySaves + 1);
+    await saveContentEdit(devA, blockId, 'history line ${_historySaves + 1}: ${'x' * 160}');
     sw.stop();
     final warmSaveMs = sw.elapsedMicroseconds / 1000.0;
 
@@ -338,13 +289,13 @@ void main() {
     final verifiedSegments = await loadVerified();
     // The replay must reproduce the CURRENT state (one more save happened
     // after the warm restart in phase 5).
-    final fingerprintCurrent = _stateFingerprint(devA.sync.mergeState);
+    final fingerprintCurrent = mergeStateFingerprint(devA.sync.mergeState);
     sw = Stopwatch()..start();
     final replay = SyncStateRebuilder().materialize(verifiedSegments);
     sw.stop();
     final verifiedReplayMs = sw.elapsedMilliseconds;
     expect(replay.coverageGaps, isEmpty);
-    expect(_stateFingerprint(replay.state), fingerprintCurrent, reason: 'full replay reproduces the live state exactly');
+    expect(mergeStateFingerprint(replay.state), fingerprintCurrent, reason: 'full replay reproduces the live state exactly');
 
     // ---- Phase 7: watcher scan (cold cache, then steady-state warm) -------
     final scanner = IoSyncDirectoryScanner(syncRoot: syncRoot);
@@ -362,21 +313,21 @@ void main() {
     // even when the segment is small: the remaining per-save cost is the
     // re-seal of the bounded active segment (printed honestly below).
     final vaultC = await createVault(Directory(tempDir.path), 'vaultC', registries.usersJson, registries.deviceJsons, registries.ownerKeys);
-    final devC = await Stage7Device.bind(
+    final devC = await RuntimeTestDevice.bind(
       vaultC.root,
       isVaultCreation: true,
-      user: UserIdentity(userId: userAId, name: 'Owner', publicKey: registries.ownerKeys.publicKeyBase64Url),
+      user: UserIdentity(userId: userA, name: 'Owner', publicKey: registries.ownerKeys.publicKeyBase64Url),
       privateKey: registries.ownerKeys.privateKeyBase64Url,
       device: DeviceIdentity(uuid: dev1, name: 'Device 1', createdAt: DateTime(2026), lastHlc: null),
       ownerPublicKey: registries.ownerKeys.publicKeyBase64Url,
       activeSegmentRotationThreshold: 24 * 1024,
     );
     devices.add(devC);
-    final blockC = await _welcomeBlockId(devC);
+    final blockC = await welcomeBlockId(devC.sync);
     final smallSaveMs = <int, double>{};
     for (var i = 1; i <= 400; i++) {
       final sw = Stopwatch()..start();
-      await _appendEdit(devC, blockC, i);
+      await saveContentEdit(devC, blockC, 'history line $i: ${'x' * 160}');
       sw.stop();
       if (i == 10 || i == 50 || i == 100 || i == 200 || i == 400) {
         smallSaveMs[i] = sw.elapsedMicroseconds / 1000.0;
@@ -432,5 +383,3 @@ void main() {
     print('================================================');
   }, timeout: const Timeout(Duration(minutes: 10)));
 }
-
-const userAId = '11111111-2222-3333-4444-555555555555';

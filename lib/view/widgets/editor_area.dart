@@ -9,7 +9,7 @@ import 'package:noetec/entity/page/page.dart';
 import 'package:noetec/systems/page_system/page_system.dart';
 import 'package:noetec/systems/persistence_system/persistence_system.dart';
 import 'package:noetec/systems/sync_v3_system/merge_state.dart';
-import 'package:noetec/systems/sync_v3_system/sync_v3_system.dart';
+import 'package:noetec/systems/sync_v3_system/vault_runtime_adapter.dart';
 import 'package:noetec/view/widgets/editor/page_editor_widget.dart';
 import 'package:watch_it/watch_it.dart';
 
@@ -64,7 +64,7 @@ class _EditorTabBar extends StatelessWidget {
           final isActive = page.id == activePageId;
 
           return Container(
-            key: Key('tab-${page.title}'),
+            key: ValueKey('tab-${page.id}'),
             decoration: BoxDecoration(
               border: Border(right: BorderSide(color: theme.dividerColor)),
               color: isActive ? theme.colorScheme.surface : theme.colorScheme.surfaceContainerLowest,
@@ -136,7 +136,7 @@ class StorageRecoveryBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final sync = di<SyncV3System>();
+    final sync = di<VaultRuntimeAdapter>();
     return Column(
       children: [
         ValueListenableBuilder<bool>(
@@ -153,17 +153,22 @@ class StorageRecoveryBanner extends StatelessWidget {
             return MaterialBanner(
               content: SelectableText(error),
               actions: [
-                if (sync.writerStateRecoveryRequired.value)
-                  TextButton(
-                    onPressed: () async {
-                      try {
-                        await sync.recoverLostWriterState();
-                      } on Object catch (failure) {
-                        sync.lastFailures.value = ['recovery failed: $failure'];
-                      }
-                    },
-                    child: const Text('Start a new device identity'),
-                  ),
+                ValueListenableBuilder<bool>(
+                  valueListenable: sync.writerStateRecoveryRequired,
+                  builder: (context, recoveryRequired, _) {
+                    if (!recoveryRequired) return const SizedBox.shrink();
+                    return TextButton(
+                      onPressed: () async {
+                        try {
+                          await sync.recoverLostWriterState();
+                        } on Object catch (failure) {
+                          sync.lastFailures.value = ['recovery failed: $failure'];
+                        }
+                      },
+                      child: const Text('Start a new device identity'),
+                    );
+                  },
+                ),
                 TextButton(
                   onPressed: () async {
                     await Clipboard.setData(ClipboardData(text: error));
@@ -203,7 +208,7 @@ class ConflictBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final sync = di<SyncV3System>();
+    final sync = di<VaultRuntimeAdapter>();
     return Column(
       children: [
         ValueListenableBuilder<List<FieldConflict>>(
@@ -288,7 +293,7 @@ class ConflictBanner extends StatelessWidget {
     );
   }
 
-  bool _onPage(SyncV3System sync, String blockId) {
+  bool _onPage(VaultRuntimeAdapter sync, String blockId) {
     // The page root id equals the page id only for root-level conflicts;
     // deeper blocks are matched by owning page through merge-state.
     final state = sync.mergeState;

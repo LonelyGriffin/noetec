@@ -49,10 +49,10 @@ workflow applies to human and AI-assisted changes.
 - The "why" behind each major decision lives in
   [decisions/](decisions/README.md). Keep these current; archive a replaced
   decision instead of keeping competing versions in the live catalog.
-- Add appropriate tests for new or changed behavior. Unit/widget tests mirror
-  `lib/` under `test/lib/`; non-UI integration scenarios live in `test/scenarios/`
-  and run with `flutter test`. UI integration scenarios are grouped by workflow
-  in `integration_test/` to reduce native app launches.
+- Add appropriate tests for new or changed behavior. Unit/widget and non-UI
+  scenario tests mirror `lib/` under `test/lib/` and run with `flutter test`.
+  UI integration scenarios are grouped by workflow in `integration_test/` to
+  reduce native app launches.
 - No `print()` in production code — use `package:logging`.
 - Update affected documentation when behavior, formats, or architectural decisions change.
 

@@ -11,7 +11,7 @@ import 'registry_models.dart';
 import 'registry_record.dart';
 
 /// Resolves a user's base64url Ed25519 **vault-specific** public key for
-/// registry verification (docs/archive/contracts/sync-security-v2.md §5, §7).
+/// registry verification (docs/contracts/sync-security-v3.md §5, §7).
 ///
 /// The locally trusted owner key is the root of trust and is vault-scoped
 /// local state that MUST NOT be synced (§2); other users' current keys
@@ -47,10 +47,10 @@ final class RegistryVerificationResult {
   final List<RegistryVerificationIssue> issues;
 }
 
-/// Signs and verifies the two registry files (docs/archive/contracts/sync-security-v2.md §5, §7, §7.1).
+/// Signs and verifies the two registry files (docs/contracts/sync-security-v3.md §5, §7).
 ///
-/// Per §7.1 the signing input is the plain canonical JSON of the unsigned
-/// object — **without** a document path (unlike OpLog entries, §4.2) — so:
+/// The signing input is the plain canonical JSON of the unsigned object —
+/// **without** a document path — so:
 /// - a record's `signature` = Ed25519 over `canonicalJson(recordWithoutSignature)`;
 /// - a file's `signature` = Ed25519 over `canonicalJson(fileWithoutSignature)`,
 ///   retaining the record signatures.
@@ -144,8 +144,8 @@ class RegistrySigning {
   /// collected in [RegistryVerificationResult.issues] and logged (§9).
   ///
   /// §5 additionally requires that the owner record exist and that its
-  /// `publicKey` equal the locally trusted owner key — in v2 the owner signs
-  /// every user record.
+  /// `publicKey` equal the locally trusted owner key — the owner signs every
+  /// user record.
   Future<RegistryVerificationResult> verifyUserRegistry(UserRegistry file, IRegistryKeyProvider keys) async {
     final issues = <RegistryVerificationIssue>[];
 

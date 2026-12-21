@@ -12,11 +12,11 @@ import 'package:noetec/service/crypto_service.dart';
 import 'package:noetec/service/hlc_service.dart';
 import 'package:noetec/service/id_service.dart';
 import 'package:noetec/systems/index_system/index_system.dart';
-import 'package:noetec/systems/sync_v3_system/sync_v3_system.dart';
+import 'package:noetec/systems/sync_v3_system/vault_runtime_adapter.dart';
 import 'package:noetec/view/widgets/editor_area.dart';
 
 import '../../../../helpers/test_fakes.dart';
-import '../../../systems/sync_v3_system/stage7_harness.dart' show StubRegistryService, StubTrustStore, StubUserService;
+import '../../../../helpers/vault_runtime_harness.dart' show StubRegistryService, StubTrustStore, StubUserService;
 
 void main() {
   testWidgets('recovery error is copyable and only writer loss offers a new identity', (tester) async {
@@ -36,7 +36,7 @@ void main() {
     final deviceService = FakeDeviceService();
     final vault = createTestVaultSystem(fileSystem: fileSystem, deviceService: deviceService);
     final index = IndexSystem(spawnWorkerIsolate: false);
-    final sync = SyncV3System(
+    final sync = VaultRuntimeAdapter(
       vaultSystem: vault,
       indexSystem: index,
       registry: StubRegistryService(),
@@ -44,10 +44,10 @@ void main() {
       deviceService: deviceService,
       trustStore: StubTrustStore('owner'),
       crypto: CryptoServiceImpl(),
-      idService: IdService(),
-      hlcService: HlcService(vault, deviceService),
+      idService: IdServiceImpl(),
+      hlcService: HlcServiceImpl(vault, deviceService),
     );
-    GetIt.instance.registerSingleton<SyncV3System>(sync);
+    GetIt.instance.registerSingleton<VaultRuntimeAdapter>(sync);
 
     await tester.pumpWidget(const MaterialApp(home: Scaffold(body: StorageRecoveryBanner())));
     sync.recoveryError.value = 'index failed with a copyable diagnostic';

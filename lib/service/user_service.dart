@@ -74,7 +74,7 @@ Uint8List _hexToBytes(String hex) {
 }
 
 /// Manages the local, vault-scoped user identity for a vault (ADR-0007,
-/// ADR-0010, docs/archive/contracts/sync-security-v2.md §2).
+/// ADR-0010, docs/contracts/sync-security-v3.md §2).
 ///
 /// Responsibilities:
 /// - Create an identity: 32 random bytes → 24-word BIP39 mnemonic (backup) →
@@ -107,7 +107,7 @@ abstract interface class IUserService {
   ///
   /// Throws [StateError] when the seed behind [mnemonic] is already bound to
   /// a **different** vault on this device: keys MUST NOT be reused between
-  /// vaults (sync-security-v2 §2). The vault-scoped binding is kept in secure
+  /// vaults (sync-security-v3 §2). The vault-scoped binding is kept in secure
   /// storage (see [_persistIdentity]) and is local, non-synced state.
   Future<UserIdentity> restoreIdentity(String vaultRootPath, String vaultId, String mnemonic, {String? userId});
 
@@ -118,7 +118,7 @@ abstract interface class IUserService {
   /// resolvable only when the identity currently loaded for the active vault
   /// (see [loadIdentity]/[currentIdentity]) is that user — a user signs only
   /// their own authority scope (the owner signs `users.json`, a user signs
-  /// their device file, sync-security-v2 §5/§7).
+  /// their device file, sync-security-v3 §5/§7).
   ///
   /// Callers must have loaded the identity for the active vault earlier in
   /// the same flow; the check is against the in-memory [currentIdentity], so
@@ -184,22 +184,22 @@ class UserServiceImpl implements IUserService {
     return _persistIdentity(vaultRootPath, vaultId, entropy: entropy, userId: resolvedUserId, name: existing?.name ?? 'Restored User');
   }
 
-  /// Vault-scoping guard (sync-security-v2 §2): the seed behind [entropy]
+  /// Vault-scoping guard (sync-security-v3 §2): the seed behind [entropy]
   /// must not be restored into a vault other than the one it is already bound
   /// to on this device.
   ///
-  /// The binding is kept in secure storage through the existing
-  /// [ISecureKeyStore] interface: [_persistIdentity] stores the seed under
-  /// the vault id (the normal slot) **and** the vault id under the seed (a
-  /// reverse-binding slot). Both slots hold only local, non-synced state; the
-  /// reverse slot contains the vault id, never key material.
+  /// The binding is kept in secure storage through the typed reverse-binding
+  /// slot of [ISecureKeyStore]: [_persistIdentity] stores the seed under the
+  /// vault id and the vault id under the seed. Both slots hold only local,
+  /// non-synced state; the reverse slot contains the vault id, never key
+  /// material.
   Future<void> _rejectCrossVaultReuse(String vaultId, Uint8List entropy) async {
     final seedBase64Url = base64UrlEncodeNoPad(entropy);
-    final boundVaultId = await _secureKeyStore.readIdentitySeed(seedBase64Url);
+    final boundVaultId = await _secureKeyStore.readSeedVaultBinding(seedBase64Url);
     if (boundVaultId != null && boundVaultId != vaultId) {
       throw StateError(
         'this recovery seed is already bound to vault "$boundVaultId" on this device; '
-        'sync-security-v2 §2 forbids reusing a vault key between vaults',
+        'sync-security-v3 §2 forbids reusing a vault key between vaults',
       );
     }
   }
@@ -217,7 +217,7 @@ class UserServiceImpl implements IUserService {
     final keyPair = await _cryptoService.deriveIdentityKeyPair(entropy);
 
     await _secureKeyStore.storeIdentitySeed(vaultId, seedBase64Url);
-    await _secureKeyStore.storeIdentitySeed(seedBase64Url, vaultId);
+    await _secureKeyStore.storeSeedVaultBinding(seedBase64Url, vaultId);
     await _secureKeyStore.storeIdentityPrivateKey(vaultId, keyPair.privateKeyBase64Url);
 
     final identity = UserIdentity(userId: userId, name: name, publicKey: keyPair.publicKeyBase64Url);

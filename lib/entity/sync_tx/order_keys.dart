@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Fractional order keys for structural ordering
-// (docs/contracts/sync-transactions-v3.md §7, STORAGE_REDESIGN_PLAN.md §7).
+// (docs/contracts/sync-transactions-v3.md §7).
 // Keys are non-empty strings over a restricted lowercase-letter schema,
 // compared by their canonical UTF-8 byte order and then by transaction ID;
 // IEEE floats are never used. Rebalancing happens only through explicit

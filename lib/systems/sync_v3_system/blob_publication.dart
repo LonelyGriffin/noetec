@@ -4,14 +4,11 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Blob publication order for one save (docs/contracts/sync-transactions-v3.md
-// §12, STORAGE_REDESIGN_PLAN.md §10, §12): the durable writer-state record
-// (step 1) already exists when this guard runs; the required objects MUST be
-// published (step 2) before the transaction and its seal enter the journal
-// (step 3). The already-built writer-state/outbox/WAL order is untouched —
-// this coordinator sits between the record and the journal publication and
-// refuses to let a referencing transaction outrun its objects. Blobs are
-// streamed, verified, and published with an atomic rename; identical content
-// deduplicates and a repeated save is idempotent.
+// §12). Required blobs MUST be durable (step 2) before the referencing
+// transaction enters the journal (step 3); this guard sits between the durable
+// outbox record (step 1) and journal publication so a transaction never
+// outruns its objects. Publication streams and verifies bytes via atomic
+// rename; identical content deduplicates and repeated saves are idempotent.
 
 import 'package:noetec/entity/page/schema/blob_reference.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
@@ -27,7 +24,8 @@ final class RequiredBlob {
 
   final BlobReference reference;
 
-  /// Native path of the source file; read incrementally, never modified.
+  /// Native local path of the source file; read incrementally, never
+  /// modified, never interpreted as a canonical sync path.
   final String sourcePath;
 
   String get identityKey => reference.identityKey;
@@ -63,12 +61,9 @@ final class BlobReferenceDefectException implements Exception {
 
 /// Publishes the objects a save references before its journal entry.
 ///
-/// WIRING: this guard IS part of the production save path: SyncV3System
-/// validates every local save with [requiredOf] (a malformed reference
-/// refuses the save before any publication) and publishes [requiredBlobs]
-/// between the durable outbox record (sync-transactions-v3 §12 step 1) and
-/// the journal append (step 3), so a referencing transaction can never
-/// outrun its objects.
+/// VaultWriter validates every local save with [requiredOf] before any
+/// durable write, and VaultPublicationCoordinator calls [publishRequired]
+/// between the durable outbox record (§12 step 1) and journal append (step 3).
 class BlobPublicationCoordinator {
   BlobPublicationCoordinator({required this.store});
 
@@ -123,15 +118,5 @@ class BlobPublicationCoordinator {
     if (unpublished.isNotEmpty) {
       throw BlobPublicationException(unpublished);
     }
-  }
-
-  /// Runs [publishJournal] only after every required blob is durable: blobs
-  /// (§12 step 2) always before the journal entry (step 3). The transaction
-  /// MUST be validated with [requiredOf] first. When any blob fails,
-  /// [publishJournal] never runs and the exception carries what is still
-  /// unpublished.
-  Future<void> publishAfterBlobs({required List<RequiredBlob> required, required Future<void> Function() publishJournal}) async {
-    await publishRequired(required);
-    await publishJournal();
   }
 }

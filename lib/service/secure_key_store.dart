@@ -36,6 +36,27 @@ class SecureKeyStoreImpl implements ISecureKeyStore {
   }
 
   @override
+  Future<void> storeSeedVaultBinding(String seedBase64Url, String vaultId) async {
+    await _storage.write(key: 'noetec.identity_seed_vault.$seedBase64Url', value: vaultId);
+  }
+
+  @override
+  Future<String?> readSeedVaultBinding(String seedBase64Url) async {
+    final bound = await _storage.read(key: 'noetec.identity_seed_vault.$seedBase64Url');
+    if (bound != null) return bound;
+    return readIdentitySeed(seedBase64Url);
+  }
+
+  @override
+  Future<void> deleteSeedVaultBinding(String seedBase64Url) async {
+    try {
+      await _storage.delete(key: 'noetec.identity_seed_vault.$seedBase64Url');
+    } finally {
+      await deleteIdentitySeed(seedBase64Url);
+    }
+  }
+
+  @override
   Future<void> storeIdentityPrivateKey(String vaultId, String identityPrivateKeyBase64Url) async {
     await _storage.write(key: 'noetec.identity_private_key.$vaultId', value: identityPrivateKeyBase64Url);
   }

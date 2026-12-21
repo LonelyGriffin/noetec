@@ -21,8 +21,6 @@ void main(List arguments) {
 Future<bool> _preCommit() async {
   print('🔄 Linting staged files...');
 
-  // Format + (its own whole-package analyze is disabled in pubspec.yaml via
-  // `dart_pre_commit.analyze: false`).
   final formattingCheckResult = await DartPreCommit.run();
   // Scoped static analysis — see `analyzeDirectories` in lint_runner.dart.
   final analyzeCheckResult = await runAnalyze();

@@ -4,8 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Blob delivery through real two-folder synchronization
-// (docs/contracts/content-addressed-blobs-v1.md §4–§5 and the CAS matrix in
-// STORAGE_REDESIGN_PLAN.md §14): a signed transaction may arrive before its
+// (docs/contracts/content-addressed-blobs-v1.md §4–§5, §8): a signed transaction may arrive before its
 // object — the transaction still applies, the reference is a waiting state,
 // and a later round fetches, verifies, and publishes the object. Corrupt and
 // short deliveries are rejected without publishing anything or touching the
@@ -29,8 +28,8 @@ import 'package:noetec/systems/sync_v3_system/sync_pipeline.dart';
 import 'package:noetec/systems/sync_v3_system/sync_transport.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../helpers/journal_test_vault.dart';
 import 'sync_v3_harness.dart';
-import 'sync_v3_stage4_harness.dart';
 
 String sha256HexOf(List<int> bytes) => sha256.convert(bytes).toString();
 
@@ -131,8 +130,8 @@ void main() {
   });
 
   group('through the real sync pipeline (two folders, signed streams)', () {
-    late TestVault vaultA;
-    late TestVault vaultB;
+    late TestJournalVault vaultA;
+    late TestJournalVault vaultB;
     late MergeState stateB;
     late StreamPositionTracker trackerB;
     late BlobStore storeB;
@@ -176,7 +175,7 @@ void main() {
       await vaultA.publishActive(streamA1, [txReferencing('page-blob', reference)]);
 
       // Round 1: no blob on A yet. The signed transaction MUST still apply.
-      final round1 = await bFromA.syncOnce(stateB, trackerB);
+      final round1 = await bFromA.runRound(stateB, trackerB);
       expect(round1.failures, isEmpty, reason: round1.failures.map((f) => f.toString()).join('; '));
       expect(round1.appliedTransactions, 1);
       expect(stateB.blocks['page-blob'], isNotNull);
@@ -187,7 +186,7 @@ void main() {
 
       // The object appears on A; the next round re-requests the pending reference.
       await BlobStore(syncRoot: vaultA.syncRoot).publishFile((await _writeSource(bytes)).path, mime: 'image/png', name: 'photo.png');
-      final round2 = await bFromA.syncOnce(stateB, trackerB);
+      final round2 = await bFromA.runRound(stateB, trackerB);
       expect(round2.failures, isEmpty);
       expect(round2.blobs.fetched, [reference]);
       expect(round2.blobs.pending, isEmpty);
@@ -206,7 +205,7 @@ void main() {
       final corrupt = List<int>.of(bytes)..[77] = bytes[77] ^ 0xFF;
       await vaultA.writeFile(BlobStore(syncRoot: vaultA.syncRoot).objectPathFor(reference.hash), corrupt);
 
-      final round1 = await bFromA.syncOnce(stateB, trackerB);
+      final round1 = await bFromA.runRound(stateB, trackerB);
       expect(round1.appliedTransactions, 1, reason: 'the transaction is unaffected by the object problem');
       expect(round1.blobs.rejected.length, 1);
       expect(round1.blobs.rejected.single.reference, reference);
@@ -214,7 +213,7 @@ void main() {
 
       // Torn delivery: truncated bytes.
       await vaultA.writeFile(p.join(vaultA.syncRoot, 'blobs', 'sha256', reference.hash.substring(0, 2), reference.hash), bytes.sublist(0, 40000));
-      final round2 = await bFromA.syncOnce(stateB, trackerB);
+      final round2 = await bFromA.runRound(stateB, trackerB);
       expect(round2.blobs.rejected.length, 1, reason: 'short read: size mismatch');
       expect(await storeB.hasObject(reference.hash), isFalse);
 
@@ -224,7 +223,7 @@ void main() {
       // bytes under a content-addressed name.)
       await File(BlobStore(syncRoot: vaultA.syncRoot).objectPathFor(reference.hash)).delete();
       await BlobStore(syncRoot: vaultA.syncRoot).publishFile((await _writeSource(bytes)).path);
-      final round3 = await bFromA.syncOnce(stateB, trackerB);
+      final round3 = await bFromA.runRound(stateB, trackerB);
       expect(round3.failures, isEmpty);
       expect(round3.blobs.fetched, [reference]);
       expect(await File(storeB.objectPathFor(reference.hash)).readAsBytes(), bytes);
@@ -261,7 +260,7 @@ void main() {
       ]);
       await BlobStore(syncRoot: vaultA.syncRoot).publishFile((await _writeSource(firstBytes)).path);
 
-      final round1 = await bFromA.syncOnce(stateB, trackerB);
+      final round1 = await bFromA.runRound(stateB, trackerB);
       expect(round1.failures, isEmpty, reason: round1.failures.map((f) => f.toString()).join('; '));
       expect(round1.appliedTransactions, 2);
       expect(round1.blobs.fetched, [first]);
@@ -270,7 +269,7 @@ void main() {
 
       // The newer object arrives; the older one must remain reachable.
       await BlobStore(syncRoot: vaultA.syncRoot).publishFile((await _writeSource(secondBytes)).path);
-      final round2 = await bFromA.syncOnce(stateB, trackerB);
+      final round2 = await bFromA.runRound(stateB, trackerB);
       expect(round2.failures, isEmpty);
       expect(round2.blobs.fetched, [second]);
       expect(await storeB.hasObject(first.hash), isTrue, reason: 'historical references keep their objects (§6)');
@@ -291,7 +290,7 @@ void main() {
       expect(await storeB.hasObject(reference.hash), isFalse, reason: 'a corrupt copy does not count as available');
       expect(await storeB.open(reference.hash), isNull, reason: 'and is never served');
 
-      final round = await bFromA.syncOnce(stateB, trackerB);
+      final round = await bFromA.runRound(stateB, trackerB);
       expect(round.failures, isEmpty, reason: round.failures.map((f) => f.toString()).join('; '));
       expect(round.blobs.fetched, [reference]);
       expect(await File(storeB.objectPathFor(reference.hash)).readAsBytes(), bytes, reason: 'verified bytes replaced the corrupt copy');
@@ -312,7 +311,7 @@ void main() {
         }),
       ]);
 
-      final round = await bFromA.syncOnce(stateB, trackerB);
+      final round = await bFromA.runRound(stateB, trackerB);
       expect(round.failures, isEmpty);
       expect(round.appliedTransactions, 1);
       expect(round.blobs.defects.length, 1);

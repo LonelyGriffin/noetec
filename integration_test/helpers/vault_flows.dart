@@ -5,7 +5,7 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
-import 'package:noetec/systems/sync_v3_system/sync_v3_system.dart';
+import 'package:noetec/systems/sync_v3_system/vault_runtime_adapter.dart';
 import 'package:path/path.dart' as p;
 
 import 'pump_until.dart';
@@ -15,7 +15,7 @@ import 'widget_finders.dart';
 /// and waits (bounded, via [pumpUntilVaultOpen]) for the async create command
 /// to open it. Returns the vault's native filesystem path.
 Future<String> createVaultViaUi(WidgetTester tester, {required String vaultName, required String parentDir}) async {
-  final sync = GetIt.instance<SyncV3System>();
+  final sync = GetIt.instance<VaultRuntimeAdapter>();
   sync.vaultCreatedOverride = (_) => true;
   try {
     await tester.tap(findCreateVaultButton());

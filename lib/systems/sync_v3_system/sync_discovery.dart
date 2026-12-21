@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Stream discovery and head exchange for sync v3
-// (docs/contracts/sync-transactions-v3.md §8, §10, STORAGE_REDESIGN_PLAN.md §4, §8).
+// (docs/contracts/sync-transactions-v3.md §8, §10).
 // Discovery enumerates the ACTUAL segment files under
 // `.sync/streams/<userId>--<deviceId>/` — at most one current active segment
 // and any number of immutable sealed ones. `state.json` is a mutable hint:
@@ -17,7 +17,7 @@
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/systems/stream_v3_system/stream_positions.dart';
 
-/// Canonical layout of the shared sync area (plan §4). Canonical paths stay
+/// Canonical layout of the shared sync area (§8, §10). Canonical paths stay
 /// slash-separated on every platform; conversions happen only at the
 /// filesystem boundary of a transport.
 const String syncStreamsDirName = 'streams';
@@ -82,7 +82,7 @@ bool segmentIdSortsAfter(String segmentId, String headSegmentId) {
 }
 
 /// The cached-frontier read filter shared by the warm bind
-/// (SyncV3System._tryWarmRestore) and the ordinary sync round
+/// (VaultWriter._tryWarmRestore) and the ordinary sync round
 /// (SyncPipeline): with [cached] null every file is a candidate (a new
 /// stream — the ordinary full read); otherwise only the cached head's
 /// segment (any role: growth, spanning finalization, rotation twin) and the

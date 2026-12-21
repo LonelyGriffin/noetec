@@ -3,8 +3,8 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Vault-wide content-addressed blob store (docs/contracts/content-addressed-blobs-v1.md,
-// STORAGE_REDESIGN_PLAN.md §10): one immutable object is the complete
+// Vault-wide content-addressed blob store
+// (docs/contracts/content-addressed-blobs-v1.md): one immutable object is the complete
 // original byte sequence of one file, stored under
 // `.sync/blobs/sha256/<prefix>/<fullHash>` where <prefix> is the first two
 // lowercase hex characters of the hash. Objects are read and written as

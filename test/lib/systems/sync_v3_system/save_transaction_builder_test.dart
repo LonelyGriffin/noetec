@@ -3,11 +3,10 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Save-transaction building (docs/contracts/sync-transactions-v3.md §5–§6,
-// STORAGE_REDESIGN_PLAN.md §7): only changed fields receive changes and new
-// versions; creations carry their captured IDs; property absent/present/
-// deleted stay distinct; copies get fresh IDs with only typed references
-// remapped.
+// Save-transaction building (docs/contracts/sync-transactions-v3.md §4–§6):
+// only changed fields receive changes and new versions; creations carry their
+// captured IDs; property absent/present/deleted stay distinct; copies get
+// fresh IDs with only typed references remapped.
 
 import 'package:flutter_test/flutter_test.dart';
 
@@ -24,8 +23,6 @@ void main() {
   List<Map<String, Object?>> richText(String value) => [
     {'type': 'text', 'text': value},
   ];
-
-  /// Sentinel distinguishing "argument omitted" from an explicit `null`.
 
   BlockSaveBase baseBlock() => BlockSaveBase(
     blockId: 'b1',

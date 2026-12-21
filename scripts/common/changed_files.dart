@@ -6,7 +6,9 @@
 // ignore_for_file: avoid_print
 import 'dart:io';
 
-List<String> fetchStagedSourceFiles({List<String> prefixes = const ['lib/', 'scripts/']}) {
+const sourceFilePrefixes = ['lib/', 'test/', 'integration_test/', 'scripts/', 'tool/'];
+
+List<String> fetchStagedSourceFiles({List<String> prefixes = sourceFilePrefixes}) {
   final diffResult = Process.runSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACM'], runInShell: true);
 
   if (diffResult.exitCode != 0) {
@@ -19,7 +21,7 @@ List<String> fetchStagedSourceFiles({List<String> prefixes = const ['lib/', 'scr
   return stagedFiles;
 }
 
-List<String> fetchChangedSourceFiles({List<String> prefixes = const ['lib/', 'scripts/']}) {
+List<String> fetchChangedSourceFiles({List<String> prefixes = sourceFilePrefixes}) {
   final changedFiles = <String>{};
 
   final diffResult = Process.runSync('git', ['diff', '--name-only', 'HEAD'], runInShell: true);

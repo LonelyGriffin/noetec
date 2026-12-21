@@ -13,7 +13,7 @@ the mechanics of cutting a release from it.
 - In pre-alpha, **never skip** a version just because "nothing big changed";
   the changelog is the progress signal for the project.
 - No release from a red or untested state: the branch must pass
-  `flutter analyze` and `flutter test` before it is tagged.
+  `dart run scripts/lint.dart` and `flutter test` before it is tagged.
 
 ## Versioning
 
@@ -38,8 +38,8 @@ A release is a small PR on the release branch plus a tag and a GitHub Release.
    date of the tag, not of the last commit), then add a fresh empty
    `## [Unreleased]` section on top.
 3. **Bump the version.** Set `version: X.Y.Z` in `pubspec.yaml`.
-4. **Verify.** Run the full suite: `flutter analyze` and `flutter test` must
-   be green.
+4. **Verify.** Run `dart run scripts/lint.dart`, `flutter test`, and
+   `dart run scripts/run_integration_tests.dart --jobs 1`; all must be green.
 5. **PR and merge.** Open the PR (`release/vX.Y.Z` → `main`) with the
    changelog and version bump as the payload. The release PR is reviewed and
    merged like any other — only the repository owner merges, on GitHub.
