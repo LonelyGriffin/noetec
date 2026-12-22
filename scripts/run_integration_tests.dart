@@ -10,7 +10,7 @@ import 'common/integration_test_runner.dart';
 
 /// CLI entry point for running integration tests.
 ///
-/// Runs each `integration_test/*_test.dart` file in its own `flutter test`
+/// Runs each `integration/*_test.dart` file in its own `flutter test`
 /// process, one file at a time by default (`--jobs 1`). Sequential (`--jobs 1`)
 /// is the only supported mode on the WSL daemon box: under WSLg the second
 /// app launch within a single `flutter test` session fails ("Failed to load" /
@@ -24,8 +24,8 @@ import 'common/integration_test_runner.dart';
 ///   dart run scripts/run_integration_tests.dart
 ///   dart run scripts/run_integration_tests.dart --filter rename
 ///   dart run scripts/run_integration_tests.dart --jobs 2
-///   dart run scripts/run_integration_tests.dart integration_test/foo_test.dart
-///   dart run scripts/run_integration_tests.dart integration_test/foo_test.dart --slow
+///   dart run scripts/run_integration_tests.dart integration/foo_test.dart
+///   dart run scripts/run_integration_tests.dart integration/foo_test.dart --slow
 ///   dart run scripts/run_integration_tests.dart --speed 8 --hud-corner tl
 ///
 /// Slow-motion (human-watchable) mode — off by default, no change to normal runs:
@@ -33,7 +33,7 @@ import 'common/integration_test_runner.dart';
 ///   --speed n                 slowdown multiplier (timeDilation), default 4; implies --slow
 ///   --hud-corner tl|tr|bl|br  HUD panel corner, default br; implies --slow
 /// They translate into `--dart-define=NOETEC_SLOW / NOETEC_SPEED / NOETEC_HUD_CORNER`
-/// on the child `flutter test`; see `integration_test/helpers/slow_motion_hud.dart`.
+/// on the child `flutter test`; see `integration/helpers/slow_motion_hud.dart`.
 Future<void> main(List<String> args) async {
   var jobs = 1;
   String? filter;
@@ -88,7 +88,7 @@ Future<void> main(List<String> args) async {
 
   var files = <String>[...explicitFiles];
   if (files.isEmpty) {
-    files = discoverIntegrationTestFiles(Directory('integration_test'));
+    files = discoverIntegrationTestFiles(Directory('integration'));
   }
   if (filter != null) {
     files = files.where((f) => f.contains(filter!)).toList();

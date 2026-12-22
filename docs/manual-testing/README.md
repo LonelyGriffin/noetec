@@ -18,11 +18,11 @@ this model:
 
 - The unit/widget suite run by `flutter test`.
 - Windows integration scenarios:
-  - [editor_interaction_test.dart](../../integration_test/editor_interaction_test.dart) — dirty-tab indicator and tab close behavior;
-  - [saved_restart_test.dart](../../integration_test/saved_restart_test.dart) — saved text and clean state survive app recreation; page identity and session survive rename and restart without live page files;
-  - [unsaved_restart_test.dart](../../integration_test/unsaved_restart_test.dart) — unsaved branches survive graceful and abrupt app recreation, then save cleanly;
-  - [user_device_management_test.dart](../../integration_test/user_device_management_test.dart) — owner bootstrap, device rename/show seed, and device revocation not revoking the owner;
-  - [storage_recovery_test.dart](../../integration_test/storage_recovery_test.dart) — recovery after deleting `.noetec/cache/` and after losing `state.sqlite` via `Start a new device identity`, with journal pages preserved and no live `pages/` directory.
+  - [editor_interaction_test.dart](../../integration/editor_interaction_test.dart) — dirty-tab indicator and tab close behavior;
+  - [saved_restart_test.dart](../../integration/saved_restart_test.dart) — saved text and clean state survive app recreation; page identity and session survive rename and restart without live page files;
+  - [unsaved_restart_test.dart](../../integration/unsaved_restart_test.dart) — unsaved branches survive graceful and abrupt app recreation, then save cleanly;
+  - [user_device_management_test.dart](../../integration/user_device_management_test.dart) — owner bootstrap, device rename/show seed, and device revocation not revoking the owner;
+  - [storage_recovery_test.dart](../../integration/storage_recovery_test.dart) — recovery after deleting `.noetec/cache/` and after losing `state.sqlite` via `Start a new device identity`, with journal pages preserved and no live `pages/` directory.
 
 Integration restarts recreate the application inside the test harness (including
 non-graceful teardown). They **do not terminate the real OS process** (`noetec.exe`).

@@ -51,7 +51,7 @@ workflow applies to human and AI-assisted changes.
   decision instead of keeping competing versions in the live catalog.
 - Add appropriate tests for new or changed behavior. Unit/widget and non-UI
   scenario tests mirror `lib/` under `test/lib/` and run with `flutter test`.
-  UI integration scenarios are grouped by workflow in `integration_test/` to
+  UI integration scenarios are grouped by workflow in `integration/` to
   reduce native app launches.
 - No `print()` in production code — use `package:logging`.
 - Update affected documentation when behavior, formats, or architectural decisions change.
@@ -111,7 +111,7 @@ All commands run from the repo root.
 | `dart run scripts/format.dart` | Apply the project's code formatting |
 | `dart run scripts/lint.dart` | Run code quality checks |
 | `flutter test` | Run the unit/widget test suite (`test/`) |
-| `dart run scripts/run_integration_tests.dart` | Run integration tests (`integration_test/`) |
+| `dart run scripts/run_integration_tests.dart` | Run integration tests (`integration/`) |
 
 ### Where to look
 

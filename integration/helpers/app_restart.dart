@@ -10,6 +10,7 @@ import 'package:get_it/get_it.dart';
 import 'package:noetec/app/configure_di.dart';
 import 'package:noetec/entity/page/block/text/text.dart';
 import 'package:noetec/systems/page_system/page_system.dart';
+import 'package:noetec/systems/persistence_system/persistence_system.dart';
 import 'package:noetec/systems/sync_v3_system/vault_runtime_adapter.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
 
@@ -29,13 +30,26 @@ Future<void> shutdownTestApp(WidgetTester tester) async {
   await GetIt.instance.reset();
 }
 
+Future<void> sendCtrlShortcut(WidgetTester tester, LogicalKeyboardKey key) async {
+  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+  await tester.sendKeyEvent(key);
+  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  await tester.pump();
+}
+
 Future<void> saveWithCtrlS(WidgetTester tester, {String pageTitle = 'welcome'}) async {
   await tester.tap(findEditorBlock());
   await tester.pump();
-  await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
-  await tester.sendKeyEvent(LogicalKeyboardKey.keyS);
-  await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+  await sendCtrlShortcut(tester, LogicalKeyboardKey.keyS);
   await pumpUntil(tester, () => findTabUnsavedIndicator(pageTitle).evaluate().isEmpty, what: '$pageTitle save to complete');
+}
+
+Future<void> saveActivePageWithCtrlS(WidgetTester tester) async {
+  final pageId = GetIt.instance<PageSystem>().activePageId.value!;
+  await tester.tap(findEditorBlock());
+  await tester.pump();
+  await sendCtrlShortcut(tester, LogicalKeyboardKey.keyS);
+  await pumpUntil(tester, () => GetIt.instance<PersistenceSystem>().saveStateOf(pageId).value.state == PageSaveState.clean, what: 'active page $pageId to save');
 }
 
 Future<void> startTestApp(WidgetTester tester, TestFileSystemService fileSystem, InMemorySettingsService settings, InMemorySecureKeyStore secureKeyStore) async {

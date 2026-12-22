@@ -9,7 +9,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../../integration_test/helpers/slow_motion_hud.dart';
+import '../../integration/helpers/slow_motion_hud.dart';
 
 void main() {
   testWidgets('captures key events with modifier state, cleared on key-up', (tester) async {

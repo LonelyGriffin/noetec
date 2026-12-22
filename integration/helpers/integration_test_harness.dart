@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/app/configure_di.dart';
 
@@ -27,15 +27,19 @@ final class IntegrationTestHarness {
 
   String get parentPath => parentDir.rootPath;
 
-  static Future<IntegrationTestHarness> create() async {
+  static Future<IntegrationTestHarness> create({bool configure = true}) async {
     final fileSystem = TestFileSystemService();
     final settings = InMemorySettingsService();
     final secureKeyStore = InMemorySecureKeyStore();
     final parentDir = await VaultFolderFixture.createEmpty();
     fileSystem.nextPickPath = parentDir.rootPath;
-    await configureDI(fileSystem: fileSystem, settings: settings, secureKeyStore: secureKeyStore);
+    if (configure) {
+      await configureDI(fileSystem: fileSystem, settings: settings, secureKeyStore: secureKeyStore);
+    }
     return IntegrationTestHarness._(fileSystem: fileSystem, settings: settings, secureKeyStore: secureKeyStore, parentDir: parentDir);
   }
+
+  static Future<IntegrationTestHarness> createUnconfigured() => create(configure: false);
 
   Future<void> startApp(WidgetTester tester, {Size? viewSize}) async {
     if (viewSize != null) {
@@ -76,12 +80,25 @@ final class IntegrationTestHarness {
 /// temporary parent folder afterwards.
 void integrationTestWidgets(String description, Future<void> Function(WidgetTester tester, IntegrationTestHarness app) body, {Size? viewSize}) {
   testWidgets(description, (tester) async {
+    var clipboardText = '';
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboardText = (call.arguments as Map<String, dynamic>)['text'] as String? ?? '';
+        return null;
+      }
+      if (call.method == 'Clipboard.getData') {
+        return <String, dynamic>{'text': clipboardText};
+      }
+      return null;
+    });
     final app = await IntegrationTestHarness.create();
     try {
       await app.startApp(tester, viewSize: viewSize);
       await body(tester, app);
     } finally {
       await app.dispose(tester);
+      messenger.setMockMethodCallHandler(SystemChannels.platform, null);
     }
   });
 }

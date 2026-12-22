@@ -6,7 +6,7 @@
 // ignore_for_file: avoid_print
 import 'dart:io';
 
-const sourceFilePrefixes = ['lib/', 'test/', 'integration_test/', 'scripts/', 'tool/'];
+const sourceFilePrefixes = ['lib/', 'test/', 'integration/', 'scripts/', 'tool/'];
 
 List<String> fetchStagedSourceFiles({List<String> prefixes = sourceFilePrefixes}) {
   final diffResult = Process.runSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACM'], runInShell: true);
