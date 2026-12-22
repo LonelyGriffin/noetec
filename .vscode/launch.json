@@ -20,6 +20,72 @@
             "request": "launch",
             "type": "dart",
             "flutterMode": "release"
+        },
+        {
+            "name": "Integration tests",
+            "request": "launch",
+            "type": "dart",
+            "debuggerType": "dart",
+            "program": "${workspaceFolder}/scripts/run_integration_tests.dart",
+            "cwd": "${workspaceFolder}",
+            "console": "terminal",
+            "args": [
+                "--jobs",
+                "${input:integrationJobs}",
+                "--filter",
+                "${input:integrationTestFilter}"
+            ]
+        },
+        {
+            "name": "Integration tests (slow motion)",
+            "request": "launch",
+            "type": "dart",
+            "debuggerType": "dart",
+            "program": "${workspaceFolder}/scripts/run_integration_tests.dart",
+            "cwd": "${workspaceFolder}",
+            "console": "terminal",
+            "args": [
+                "--jobs",
+                "${input:integrationJobs}",
+                "--filter",
+                "${input:integrationTestFilter}",
+                "--speed",
+                "${input:integrationSpeed}",
+                "--hud-corner",
+                "${input:integrationHudCorner}"
+            ]
+        }
+    ],
+    "inputs": [
+        {
+            "id": "integrationJobs",
+            "type": "promptString",
+            "description": "Number of parallel flutter test processes (1 = sequential)",
+            "default": "1"
+        },
+        {
+            "id": "integrationTestFilter",
+            "type": "promptString",
+            "description": "Test file path substring (integration = all integration tests)",
+            "default": "integration"
+        },
+        {
+            "id": "integrationSpeed",
+            "type": "promptString",
+            "description": "Slow-motion timeDilation multiplier",
+            "default": "4"
+        },
+        {
+            "id": "integrationHudCorner",
+            "type": "pickString",
+            "description": "Slow-motion HUD corner",
+            "options": [
+                "br",
+                "tl",
+                "tr",
+                "bl"
+            ],
+            "default": "br"
         }
     ]
 }

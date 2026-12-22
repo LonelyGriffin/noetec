@@ -2,51 +2,61 @@
 
 [**English**](README.md) · [Русский](README_RU.md)
 
-**Local-first, block-based notes that live in plain files you own.**
+**A space for notes, knowledge, and plans.**
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
-[![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red.svg)](#status)
-[![Flutter](https://img.shields.io/badge/Flutter-02569B?logo=flutter&logoColor=white)](https://flutter.dev)
-[![Dart](https://img.shields.io/badge/Dart-0175C2?logo=dart&logoColor=white)](https://dart.dev)
+[![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-red.svg)](#project-status)
 
-## What is Noetec?
+Noetec is an open-source note-taking app with a block editor. It helps you capture ideas, gather materials, and organize information. It works locally and does not require a constant internet connection.
 
-Noetec is a cross-platform note-taking app that pairs the openness of plain files with the comfort of a modern block editor. Your notes live in readable Markdown files on your own disk — the Obsidian approach — while the editor hides the formatting markers behind a friendly, Notion-like interface.
+## What you can do today
 
-Every note is a tree of typed blocks (paragraphs, headings, lists, tasks, and more), each with a globally unique ID. That block-level structure is what makes precise references, synchronization, and conflict resolution possible — and it means your data is never locked into a proprietary format.
+The current prototype provides the essentials for working with notes:
 
-Noetec is **local-first**: it works fully offline, and the network is an enhancement, never a requirement. When you do want to sync, you choose how — file-based (Git, Dropbox, …), server-based (self-hosted or hosted), or peer-to-peer.
+- create and open vaults;
+- create, edit, and rename pages;
+- work with text and individual blocks;
+- use the app without a constant network connection.
 
-## Who is it for?
+## Where Noetec is headed
 
-- **You want to own your data.** Your notes stay in plain, readable files you control — no account, no proprietary storage, no lock-in.
-- **You love Markdown and self-hosting.** A file-first design that plays well with Git, Dropbox, and your own tooling, plus a server sync you can host yourself.
-- **Developers and early adopters.** An open-source (AGPLv3) Flutter app with a clean, documented architecture you can read, learn from, and extend.
+The goal is a convenient tool for everyday notes, a personal knowledge base, and collaborative work. Planned features include:
 
-## Status
+- a full-featured block editor;
+- tasks, tags, and templates;
+- search and links between notes;
+- tables, calendars, boards, and other views;
+- synchronization across devices;
+- collaborative editing and access controls.
 
-Noetec is in **pre-alpha**: under active development, and not yet ready for daily, critical use. APIs and file formats may change without notice. Follow along via the [roadmap](docs/product/ROADMAP.md), and see [CONTRIBUTING.md](docs/CONTRIBUTING.md) if you'd like to help.
+Your data should not be locked inside the app. Noetec stores saved notes in an open, documented, unencrypted signed journal and materializes pages from it without maintaining live page files. Built-in import/export and standalone verification/export tools are not implemented yet; they remain core product goals.
 
-Hi! I'm a frontend developer, and Noetec is my experimental project — a personal note-taking app. Anyone will be welcome to join once the project matures. I'm also open to AI assistance where it's used sensibly, since I rely on AI heavily myself.
+## Project status
 
-## Quick start
+Noetec is in pre-alpha. You can try the prototype, but it is not ready to be the sole home for important notes. Features, the interface, and data formats are still evolving.
+
+Feedback, bug reports, and suggestions are especially valuable at this stage. If the project interests you, try the prototype or follow its development.
+
+[Roadmap](docs/product/ROADMAP.md) · [Support](docs/SUPPORT.md) · [Contributing](docs/CONTRIBUTING.md)
+
+## Running the prototype
+
+A recent Flutter SDK is required to run Noetec locally:
 
 ```bash
 flutter pub get
-dart run build_runner build
 flutter run
 ```
 
-Requires a recent Flutter SDK. Full setup — including git hooks — is covered in [CONTRIBUTING.md](docs/CONTRIBUTING.md).
+Full environment setup is described in the [contributing guide](docs/CONTRIBUTING.md).
 
 ## Documentation
 
-- [ROADMAP.md](docs/product/ROADMAP.md) — what's done and what's planned
-- [CONTRIBUTING.md](docs/CONTRIBUTING.md) — set up, report bugs, and contribute
-- [SECURITY.md](docs/SECURITY.md) — report a security issue privately
-- [SUPPORT.md](docs/SUPPORT.md) — where to ask questions
-- [docs/architecture.md](docs/architecture.md) — high-level code map (where each concern lives)
-- [docs/README.md](docs/README.md) — documentation index: behavior specs, technical contracts, ADRs, and product direction
+- [Roadmap](docs/product/ROADMAP.md) — project status and plans.
+- [Contributing](docs/CONTRIBUTING.md) — setup, checks, and ways to contribute.
+- [Support](docs/SUPPORT.md) — questions and feedback.
+- [Architecture](docs/architecture.md) — a guide to the project for developers.
+- [All documentation](docs/README.md) — specifications and technical decisions.
 
 ## License
 

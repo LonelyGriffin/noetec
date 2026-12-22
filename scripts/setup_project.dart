@@ -29,7 +29,6 @@ Future<void> main() async {
 
   final hookFile = File(p.join(hooksDir, 'pre-commit'));
   await hookFile.writeAsString(_hookWrapper);
-  // Make executable (no-op on Windows).
   await Process.run('chmod', ['+x', hookFile.path]);
 
   print('✅ Git pre-commit hook installed at ${hookFile.path}');

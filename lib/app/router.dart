@@ -8,7 +8,6 @@ import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 import 'package:noetec/app/app_shell.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
-import 'package:noetec/view/screens/editor_screen/editor_screen.dart';
 import 'package:noetec/view/screens/welcome_screen/welcome_screen.dart';
 
 GoRouter createRouter(Listenable vaultListenable) => GoRouter(
@@ -24,9 +23,6 @@ GoRouter createRouter(Listenable vaultListenable) => GoRouter(
   },
   routes: [
     GoRoute(path: '/welcome', builder: (context, state) => const WelcomeScreen()),
-    ShellRoute(
-      builder: (context, state, child) => AppShell(child: child),
-      routes: [GoRoute(path: '/editor', builder: (context, state) => const EditorScreen())],
-    ),
+    GoRoute(path: '/editor', builder: (context, state) => const AppShell()),
   ],
 );

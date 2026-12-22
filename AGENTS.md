@@ -9,8 +9,6 @@ Project instructions for coding agents, independent of the tool or platform.
   changes when needed; an already isolated workspace is sufficient.
 - Commit, push, open PRs, or publish releases only when requested. Do not merge
   PRs or push directly to `main`; the repository owner merges.
-- Never edit generated files (`*.g.dart`, `*.freezed.dart`); regenerate with
-  `dart run build_runner build`.
 - Use `package:logging`, not `print()`, in production code. Use the project's
   reactive systems and notifiers rather than introducing a ViewModel layer.
 - Build and inspect filesystem paths with `package:path` (`join`, `basename`,

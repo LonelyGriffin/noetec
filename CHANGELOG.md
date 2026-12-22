@@ -12,14 +12,27 @@ No release has been cut yet; see
 
 ### Added
 
-- Vault management: create and open vaults as plain local Markdown files.
-- Block-based page model with stable block IDs.
-- Operation log (OpLog) with WAL persistence and crash recovery.
+- Local-first vault management with a signed, segmented journal in `.sync`.
+- Block-based page model with stable page and block IDs.
+- Sync v3 transactions, unsaved-branch WAL, publication recovery, content-addressed attachments, and a rebuildable SQLite index.
 - Basic page/block editor: create, edit, and rename pages.
 - Text editing: selection, clipboard, and IME/keyboard/pointer input.
-- Basic Markdown round-trip for text paragraphs and links.
 - Open-source onboarding docs: README, roadmap, and community files
   (Code of Conduct, security policy, support), plus GitHub issue and PR
   templates.
 - `CHANGELOG.md` and a documented release/tag process
   ([docs/release-process.md](docs/release-process.md)).
+
+### Changed
+
+- Simplified the storage engine into focused publication, rotation, and page-catalog components.
+- Clarified page, runtime, merge, and repository naming across the application.
+- Removed unused packages and expanded formatting, analysis, and copyright checks across test and tooling sources.
+
+### Fixed
+
+- Preserve causal parent changes, required attachments, and unsaved editor branches across synchronization and crash recovery.
+- Restore deleted blocks, block properties, content absence, hierarchy, and ordering correctly from the branch WAL.
+- Flush pending work before closing a vault and keep stale saves from deleting newer unsaved edits.
+- Apply keyboard, IME, and clipboard input to the intended page, including page switches during asynchronous operations.
+- Open relocated vaults at their actual path and make session, device, and trust-state writes atomic.

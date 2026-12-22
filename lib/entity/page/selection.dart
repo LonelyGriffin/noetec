@@ -19,23 +19,35 @@ class NoSelectionEntity extends SelectionEntity {
 
 @immutable
 class RangeSelectionEntity extends SelectionEntity {
-  final CursorPositionInDocument anchor;
-  final CursorPositionInDocument extent;
+  final PageCursorPosition anchor;
+  final PageCursorPosition extent;
 
   const RangeSelectionEntity({required this.anchor, required this.extent});
+
+  @override
+  bool operator ==(Object other) => identical(this, other) || (other is RangeSelectionEntity && other.anchor == anchor && other.extent == extent);
+
+  @override
+  int get hashCode => Object.hash(anchor, extent);
 }
 
 @immutable
 class SingleCursorSelectionEntity extends SelectionEntity {
-  final CursorPositionInDocument cursorPos;
+  final PageCursorPosition cursorPos;
 
   const SingleCursorSelectionEntity({required this.cursorPos});
+
+  @override
+  bool operator ==(Object other) => identical(this, other) || (other is SingleCursorSelectionEntity && other.cursorPos == cursorPos);
+
+  @override
+  int get hashCode => cursorPos.hashCode;
 }
 
 @immutable
-sealed class CursorPositionInDocument {
+sealed class PageCursorPosition {
   final String blockId;
-  const CursorPositionInDocument({required this.blockId});
+  const PageCursorPosition({required this.blockId});
 
   @override
   bool operator ==(Object other);
@@ -45,7 +57,7 @@ sealed class CursorPositionInDocument {
 }
 
 @immutable
-class CursorPositionInTextBlock extends CursorPositionInDocument {
+class CursorPositionInTextBlock extends PageCursorPosition {
   final int segmentIndex;
   final int offset;
 

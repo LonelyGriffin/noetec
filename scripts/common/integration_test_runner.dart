@@ -21,6 +21,14 @@ class TestResult {
   bool get passed => exitCode == 0;
 }
 
+List<String> discoverIntegrationTestFiles(Directory directory) {
+  if (!directory.existsSync()) return const [];
+  return [
+    for (final entity in directory.listSync(recursive: true))
+      if (entity is File && entity.path.endsWith('_test.dart')) entity.path,
+  ]..sort();
+}
+
 class IntegrationTestRunner {
   final List<Process> _activeProcesses = [];
   bool _interrupted = false;
@@ -49,21 +57,9 @@ class IntegrationTestRunner {
       final stopwatch = Stopwatch()..start();
       Process process;
       try {
-        // WSLg's GPU/EGL path breaks on the second app launch within a single
-        // `flutter test` session ("The log reader stopped unexpectedly, or
-        // never started"). Forcing Mesa software rendering makes launches
-        // reliable on this headless WSL box; the runner injects these into
-        // every child process.
-        // On Windows `flutter` is `flutter.bat` (a batch script), which
-        // CreateProcess can't execute directly — Dart's Process.start throws
-        // "The system cannot find the file specified" unless we go through
-        // the shell. `dart` works without this because it's `dart.exe`.
-        // The Mesa software-rendering vars are Linux-only (WSL); on Windows
-        // they're meaningless, so only inject them off-Windows.
-        //
-        // On Windows `flutter test` needs an explicit device: Windows desktop,
-        // Chrome and Edge all count as "connected", so the tool refuses to
-        // guess. Default to the Windows desktop app; override via `-- -d X`.
+        // WSLg needs Mesa for reliable repeated launches. Windows needs a
+        // shell for flutter.bat and an explicit desktop device when browsers
+        // are also connected.
         final hasDeviceFlag = passthroughArgs.any((a) => a == '-d' || a == '--device');
         final testArgs = <String>[
           'test',
@@ -94,8 +90,6 @@ class IntegrationTestRunner {
       final stdoutBuffer = StringBuffer();
       final stderrBuffer = StringBuffer();
 
-      // Decode process output to UTF-8; writing the raw List<int> to a
-      // StringBuffer would render as `[77, 111, 114, ...]` byte codes.
       process.stdout.transform(utf8.decoder).listen(stdoutBuffer.write);
       process.stderr.transform(utf8.decoder).listen(stderrBuffer.write);
 

@@ -9,7 +9,7 @@ Use the project runner from the repository root:
 
 ```sh
 dart run scripts/run_integration_tests.dart
-dart run scripts/run_integration_tests.dart integration_test/<file>.dart
+dart run scripts/run_integration_tests.dart integration/<file>.dart
 ```
 
 The runner uses one process per test file and defaults to `--jobs 1`. See
@@ -32,7 +32,7 @@ never started` or `Failed to load ...: Unable to start the app`.
 Force Mesa software rendering for the app process:
 
 ```sh
-LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe flutter test integration_test/<file>.dart
+LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe flutter test integration/<file>.dart
 ```
 
 The runner injects these variables on non-Windows systems; Windows uses its
@@ -49,8 +49,8 @@ Off by default — a plain run behaves exactly as before. Add flags to any runne
 command to watch a test in real time:
 
 ```sh
-dart run scripts/run_integration_tests.dart integration_test/<file>.dart --slow
-dart run scripts/run_integration_tests.dart integration_test/<file>.dart --speed 8 --hud-corner tl
+dart run scripts/run_integration_tests.dart integration/<file>.dart --slow
+dart run scripts/run_integration_tests.dart integration/<file>.dart --speed 8 --hud-corner tl
 ```
 
 - `--slow` — enable the mode; `--speed N` — `timeDilation` multiplier (default 4,

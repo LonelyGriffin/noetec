@@ -11,21 +11,15 @@ class TextFormat {
 
   const TextFormat._(this._flags);
 
-  int get flags => _flags;
-
   static const TextFormat none = TextFormat._(0);
   static const TextFormat bold = TextFormat._(1 << 0);
   static const TextFormat italic = TextFormat._(1 << 1);
   static const TextFormat strikethrough = TextFormat._(1 << 2);
   static const TextFormat underline = TextFormat._(1 << 3);
 
-  factory TextFormat.fromFlags(int flags) => TextFormat._(flags);
-
   bool has(TextFormat flag) => (_flags & flag._flags) == flag._flags;
 
   TextFormat operator |(TextFormat other) => TextFormat._(_flags | other._flags);
-
-  TextFormat without(TextFormat other) => TextFormat._(_flags & ~other._flags);
 
   @override
   bool operator ==(Object other) => identical(this, other) || (other is TextFormat && other._flags == _flags);

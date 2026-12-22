@@ -19,8 +19,6 @@ class VaultEntity {
     return {'id': id, 'name': name, 'rootPath': rootPath, 'createdAt': createdAt.toIso8601String()};
   }
 
-  VaultEntity rename(String newName) => VaultEntity(id: id, name: newName, rootPath: rootPath, createdAt: createdAt);
-
   VaultEntity relocate(String newRootPath) => VaultEntity(id: id, name: name, rootPath: newRootPath, createdAt: createdAt);
 
   VaultEntity withUpdate({String? name, String? rootPath}) => VaultEntity(id: id, name: name ?? this.name, rootPath: rootPath ?? this.rootPath, createdAt: createdAt);

@@ -18,15 +18,16 @@ act with that user's authority.
   authorization, including public keys and permissions. There is no public
   participation mode. Replacing the trusted owner key requires a separate trusted
   vault procedure, not an ordinary user-registry update.
-- User keys sign OpLog entries and their own device registries. There are no
-  device keys or device-key certificates.
-- An OpLog stream is identified by `(userId, deviceId)`. The pair is encoded in
-  the per-page file name. Device IDs are unique within a user, and a physical
+- User keys sign stream segment seals and their own device registries. Only
+  active devices of the owner user may sign checkpoints. There are no device keys
+  or device-key certificates.
+- A stream is identified by `(userId, deviceId)`. The pair is encoded in the
+  vault-wide stream path. Device IDs are unique within a user, and a physical
   device used by several users has a separate registered ID for each.
 - A signed device registry remains mandatory for each contributing user. New
   contributions require a registered, active device ID under the signing user;
   unknown, revoked, or unverifiable device authorization is not accepted.
-- Device IDs identify declared devices and per-page streams, not independent
+- Device IDs identify declared devices and vault-wide streams, not independent
   cryptographic identities. A holder of a user key can sign as any of that user's
   devices and update its registry.
 - An individual QR invitation establishes trust in the vault and owner key. The
@@ -36,27 +37,31 @@ act with that user's authority.
   approval.
 - All devices holding the same user key have the same user permissions. Device
   registration does not provide independent cryptographic device revocation.
-- Key rotation records historical keys and closes their existing streams at
-  explicit accepted history boundaries per page and stream, not by timestamp
-  cutoff. Historical entries remain verifiable from owner-authorized state; new
-  entries require the new key and newly registered device IDs.
-- Witness references follow [ADR-0009](0009-witness-truncation-detection.md): a
-  dangling reference to a remote stream excludes that stream from the page DAG,
-  the local stream is retained, and the page is flagged. Witnesses detect some
-  inconsistent history; they do not guarantee freshness, completeness, or
-  protection against a consistent whole-folder rollback.
+- Key rotation records historical keys and closes their existing vault-wide
+  streams at explicit accepted sequence and segment boundaries, not by timestamp
+  cutoff or per-page boundaries. Historical segments remain verifiable from
+  owner-authorized state; new contributions require the new key and newly
+  registered device IDs.
+- Each reader may cache monotonic verified remote stream heads in its derived
+  index. There are no witness references or witness-based remote-stream
+  exclusions (the former checkpoint trust model,
+  [ADR-0013](../archive/decisions/0013-trusted-checkpoints-without-witnesses.md),
+  was archived when checkpoints were removed). Own writer state is kept
+  separately, and its complete loss requires a newly registered device ID.
 - This is a new sync format with no legacy reading, compatibility, migration, or
   data-preserving transition requirement.
 
 Wire structures and verification rules are defined in the
-[sync security v2 contract](../contracts/sync-security-v2.md). Key transfer,
+[sync security v3 contract](../contracts/sync-security-v3.md). Key transfer,
 backup, recovery, invitation transport, historical-boundary representation, and
-the permission vocabulary are not specified by this ADR.
+the remaining permission vocabulary are not specified by this ADR. Checkpoint
+publication is restricted to active owner devices.
 
 ## Status
 
-Accepted, 2026-11-14. This records the architectural decision, not implementation
-completion or approval of every detail in the draft contract.
+Accepted, 2026-11-14; revised for vault-wide streams and segment seals. This
+records the architectural decision, not implementation completion or approval of
+every detail in the draft contract.
 
 ## Consequences
 
@@ -66,7 +71,8 @@ completion or approval of every detail in the draft contract.
   keys and any shared recovery secrets still require protection.
 - Signed registries prevent another user from forging device authorization or
   contributions under a different user's key. Transport tampering can still
-  disrupt availability; signatures do not prevent deletion or delayed delivery.
+  disrupt availability; signatures do not prevent deletion, delayed delivery, or
+  rollback.
 - The holder of a user key can impersonate any device of that user and sign
   device-registry updates. Strict registration does not prevent this.
 - Compromise affects the user's authority throughout that vault. Removing a
@@ -80,9 +86,9 @@ completion or approval of every detail in the draft contract.
   complete conformance.
 - Sync uses a new format; readers are not required to accept earlier sync or
   security formats.
-- An authorized user can fabricate witnesses and trigger remote-stream exclusion.
-  The witness policy detects inconsistency but does not prevent denial of service
-  by authorized participants.
+- A new or reset device cannot independently detect a consistent rollback of all
+  available signed state. This is an accepted limitation, not a witness-based
+  freshness guarantee.
 
 ## Alternatives considered
 
@@ -97,5 +103,9 @@ completion or approval of every detail in the draft contract.
   Rejected in favor of vault-specific keys.
 - **Separate vault root key** — useful for separating administration from daily
   signing, but adds a key-management layer not required by the chosen model.
+- **Cross-stream witnesses** — provide limited inconsistency evidence but add
+  fabricated-reference exclusion and still cannot guarantee freshness. Replaced
+  by retained-state idempotence and cached positions; the later checkpoint trust
+  model was itself archived when checkpoints were removed.
 - **Legacy compatibility or migration** — rejected because sync is not released
   and a clean new format is simpler and safer than two trust models.

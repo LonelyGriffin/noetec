@@ -51,34 +51,6 @@ void ensureCopyrightInFiles(List<String> filePaths) {
   print('✅ All source files have correct copyright header');
 }
 
-List<String> findFilesWithoutCopyright(String folderPath) {
-  final filesWithoutCopyright = <String>[];
-
-  final directory = Directory(folderPath);
-  if (!directory.existsSync()) {
-    print('❌ Directory does not exist: $folderPath');
-    return filesWithoutCopyright;
-  }
-
-  final folderContent = directory.listSync(recursive: true);
-
-  filesWithoutCopyright.addAll(
-    folderContent.whereType<File>().map((file) => file.path).where((filePath) {
-      final fileExtension = filePath.split('.').last;
-      if (!fileTypeToExpectCopyright.containsKey(fileExtension)) {
-        return false;
-      }
-      final expectCopyrightText = fileTypeToExpectCopyright[fileExtension];
-      if (expectCopyrightText == null) {
-        return false;
-      }
-      return !hasCopyrightInFile(filePath, expectCopyrightText);
-    }),
-  );
-
-  return filesWithoutCopyright;
-}
-
 bool hasCopyrightInFile(String filePath, String expectCopyrightText) {
   try {
     final fileContent = File(filePath).readAsStringSync().replaceAll('\r\n', '\n');

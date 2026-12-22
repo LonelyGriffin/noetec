@@ -5,134 +5,67 @@
 
 import 'dart:convert';
 
-import 'package:canonical_json/canonical_json.dart' as cj;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noetec/service/canonical_json.dart' as cj;
 
-/// Contract tests for `canonicalJson` per `docs/archive/contracts/sync-security.md` §2.2.
-///
-/// The canonical form is now the OLPC Canonical JSON produced by the
-/// `canonical_json` package (no local wrapper). These tests pin the exact
-/// wire behavior the signing input depends on so that a future package
-/// upgrade (major version) that changes any of it fails the suite instead of
-/// silently changing signed bytes.
+/// `canonicalJson` is the thin sync-facing facade over the shared strict JSON
+/// primitives (service/strict_json.dart). All signing inputs use one escaping
+/// profile, one key ordering, and one number model. Old v2 wire bytes are not pinned.
 void main() {
   String encode(Object? value) => utf8.decode(cj.canonicalJson.encode(value));
 
-  group('canonicalJson (§2.2 wire contract) —', () {
-    test('primitives: int, bool, string, null', () {
-      expect(encode(true), 'true');
-      expect(encode(false), 'false');
-      expect(encode(0), '0');
-      expect(encode(-42), '-42');
-      expect(encode('hi'), '"hi"');
-      expect(encode(''), '""');
-      expect(encode(null), 'null');
+  group('canonicalJson.encode —', () {
+    test('is deterministic: member order of the input map does not matter', () {
+      final first = <String, Object?>{'zeta': 1, 'alpha': 2, 'mid': null};
+      final reversed = <String, Object?>{'mid': null, 'alpha': 2, 'zeta': 1};
+      expect(encode(reversed), encode(first));
+      expect(encode(first), '{"alpha":2,"mid":null,"zeta":1}');
     });
 
-    test('empty containers', () {
-      expect(encode(<String, Object?>{}), '{}');
-      expect(encode(<Object?>[]), '[]');
-    });
-
-    test('golden: keys sorted lexicographically (UTF-8 byte order)', () {
-      final map = <String, Object?>{
-        'zeta': 1,
-        'alpha': {
-          'nested': 'value',
-          'beta': [3, 2, 1],
-        },
-        'mid': null,
-      };
-      final result = encode(map);
-      expect(result, '{"alpha":{"beta":[3,2,1],"nested":"value"},"mid":null,"zeta":1}');
-
-      // Deterministic: a shuffled copy yields identical bytes.
-      final shuffled = <String, Object?>{
-        'mid': null,
-        'zeta': 1,
-        'alpha': {
-          'nested': 'value',
-          'beta': [3, 2, 1],
-        },
-      };
-      expect(encode(shuffled), result);
-    });
-
-    test('round-trips unknown keys (stable for arbitrary key sets)', () {
-      final keys = ['k10', 'k2', 'k1', 'K9', 'a-b', 'a.b'];
-      final map = <String, Object?>{for (final k in keys) k: k.length};
-      final first = encode(map);
-      final reversed = <String, Object?>{for (final k in keys.reversed) k: k.length};
-      expect(encode(reversed), first);
-
-      // '-' (0x2D) sorts before '.' (0x2E); uppercase before lowercase.
-      final ordered = ['K9', 'a-b', 'a.b', 'k1', 'k10', 'k2'];
-      expect(first, '{${ordered.map((k) => '"$k":${k.length}').join(',')}}');
-    });
-
-    test('arrays keep stored order', () {
-      expect(encode([3, 1, 2]), '[3,1,2]');
-      expect(
-        encode([
-          [1, 2],
-          [3],
-        ]),
-        '[[1,2],[3]]',
-      );
-    });
-
-    test('nulls are NOT omitted (spec §2.2)', () {
-      final map = <String, Object?>{'a': 1, 'b': null, 'c': true};
-      expect(encode(map), '{"a":1,"b":null,"c":true}');
-      expect(encode([1, null]), '[1,null]');
-    });
-
-    test('escapes only quotes and backslash; control chars stay raw', () {
-      expect(encode('a"b'), r'"a\"b"');
-      expect(encode('a\\b'), r'"a\\b"');
-      // Newline (U+000A) and tab (U+0009) are emitted as raw bytes, not
-      // \n / \t escapes — that is the OLPC encoding §2.2 adopts.
-      expect(cj.canonicalJson.encode('a\nb'), [34, 97, 10, 98, 34]);
-      expect(cj.canonicalJson.encode('a\tb'), [34, 97, 9, 98, 34]);
-    });
-
-    test('emits non-ASCII as raw UTF-8', () {
+    test('shares the strict escaping profile and does not normalize Unicode', () {
+      expect(encode('a\nb"q\\'), '"a\\nb\\"q\\\\"');
+      expect(encode('\u0001'), '"\\u0001"');
+      expect(encode('e\u0301'), '"e\u0301"');
       expect(encode('привет'), '"привет"');
-      expect(cj.canonicalJson.encode('🎉'), utf8.encode('"🎉"'));
     });
 
-    test('NFC-normalizes strings (decomposed == precomposed)', () {
-      // é = U+00E9 (precomposed) vs 'e' + U+0301 (combining acute).
-      final precomposed = encode({'é': 1});
-      final decomposed = encode({'e\u0301': 1});
-      expect(decomposed, precomposed);
-      expect(precomposed, '{"é":1}');
+    test('numbers are safe integers only, at every depth', () {
+      expect(encode(-42), '-42');
+      expect(encode(9007199254740991), '9007199254740991');
+      expect(() => cj.canonicalJson.encode(1.5), throwsA(isA<ArgumentError>()));
+      expect(() => cj.canonicalJson.encode(1.0), throwsA(isA<ArgumentError>()));
+      expect(() => cj.canonicalJson.encode(<String, Object?>{'a': 2.0}), throwsA(isA<ArgumentError>()));
+      expect(() => cj.canonicalJson.encode(<Object?>[9007199254740992]), throwsA(isA<ArgumentError>()));
     });
 
-    test('rejects non-integer doubles and non-JSON types', () {
-      expect(() => encode(1.5), throwsA(isA<ArgumentError>()));
-      expect(() => encode(-0.0), throwsA(isA<ArgumentError>()));
-      expect(() => encode(double.nan), throwsA(isA<UnsupportedError>()));
-      expect(() => encode(double.infinity), throwsA(isA<UnsupportedError>()));
-      expect(() => encode(Object()), throwsA(isA<ArgumentError>()));
+    test('rejects unpaired surrogates instead of replacing them', () {
+      expect(() => cj.canonicalJson.encode('a\uD83Cb'), throwsA(isA<ArgumentError>()));
     });
+  });
 
-    test('decode validates canonical form and round-trips', () {
+  group('canonicalJson.decode —', () {
+    test('round-trips encode output byte for byte', () {
       final bytes = cj.canonicalJson.encode({
-        'b': 2,
-        'a': [1],
+        'b': [2, 1],
+        'a': {'nested': 'x'},
       });
-      expect(cj.canonicalJson.decode(bytes), {
-        'b': 2,
-        'a': [1],
-      });
-      // Re-encoding the decoded value reproduces the exact same bytes.
       final decoded = cj.canonicalJson.decode(bytes);
+      expect(decoded, {
+        'a': {'nested': 'x'},
+        'b': [2, 1],
+      });
       expect(cj.canonicalJson.encode(decoded), bytes);
+    });
 
-      // Non-canonical inputs (whitespace, unsorted keys) are rejected.
-      expect(() => cj.canonicalJson.decode(utf8.encode('{"a": 1}')), throwsException);
-      expect(() => cj.canonicalJson.decode(utf8.encode('{"b":1,"a":2}')), throwsException);
+    test('accepts noncanonical whitespace but rejects duplicate keys', () {
+      expect(cj.canonicalJson.decode(utf8.encode('{ "a" : 1 }')), {'a': 1});
+      expect(() => cj.canonicalJson.decode(utf8.encode('{"a":1,"a":2}')), throwsA(isA<FormatException>()));
+    });
+
+    test('rejects invalid UTF-8, floats, and trailing content', () {
+      expect(() => cj.canonicalJson.decode([0x22, 0xC3, 0x28, 0x22]), throwsA(isA<FormatException>()));
+      expect(() => cj.canonicalJson.decode(utf8.encode('1e3')), throwsA(isA<FormatException>()));
+      expect(() => cj.canonicalJson.decode(utf8.encode('{"a":1} {"b":2}')), throwsA(isA<FormatException>()));
     });
   });
 }

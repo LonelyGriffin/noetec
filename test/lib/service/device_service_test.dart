@@ -1,125 +1,135 @@
+// Noetec.
+// Copyright (c) 2026 The Noetec Authors.
+// See the AUTHORS file for the full list of contributors.
+// AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
+
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/entity/device/device_identity.dart';
-import 'package:noetec/service/crypto_service.dart';
 import 'package:noetec/service/device_service.dart';
 import 'package:noetec/service/file_system_service.dart';
-import 'package:noetec/service/id_service.dart';
 import 'package:path/path.dart' as p;
+
 import '../../helpers/test_fakes.dart';
 
-class FakeFileSystemService implements IFileSystemService {
+class _ControlledFileSystem implements IFileSystemService {
   final Map<String, String> files = {};
+  final List<String> writtenPaths = [];
+  Completer<void>? renameGate;
 
-  @override
-  Future<bool> fileExists(String path) async => files.containsKey(path);
-  @override
-  Future<String> readFile(String path) async => files[path]!;
-  @override
-  Future<void> writeFile(String path, String content) async => files[path] = content;
   @override
   Future<bool> directoryExists(String path) async => true;
   @override
   Future<void> createDirectory(String path) async {}
   @override
+  Future<String> readFile(String path) async => files[path] ?? (throw FileSystemException('missing', path));
+
+  @override
+  Future<void> writeFile(String path, String content) async {
+    writtenPaths.add(path);
+    files[path] = content;
+  }
+
+  @override
+  Future<bool> fileExists(String path) async => files.containsKey(path);
+  @override
   Future<String?> pickDirectory() async => null;
   @override
-  Future<List<FileEntry>> listDirectory(String path) async => [];
+  Future<List<FileEntry>> listDirectory(String path) async => const [];
   @override
   Future<void> deleteFile(String path) async => files.remove(path);
   @override
-  Future<void> renameFileOrDirectory(String oldPath, String newPath) async {}
-  @override
-  Stream<FileEntry> watchDirectory(String path, {Duration pollInterval = const Duration(seconds: 5)}) => const Stream.empty();
-  @override
-  Future<void> appendToFile(String path, String content) async {
-    files[path] = (files[path] ?? '') + content;
-  }
-}
+  Future<void> deleteDirectory(String path) async {}
 
-class FakeIdService implements IIdService {
-  @override
-  String generateId() => 'fixed-device-uuid';
-}
-
-class FakeCryptoService implements ICryptoService {
-  @override
-  Future<({String publicKeyBase64Url, String privateKeyBase64Url})> generateDeviceKeyPair() async {
-    return (publicKeyBase64Url: 'fake-public-key-base64', privateKeyBase64Url: 'fake-private-key-base64');
-  }
+  bool gateOnlyVaultA = false;
+  Error? renameFailure;
 
   @override
-  Future<IdentityKeyPair> deriveIdentityKeyPair(List<int> entropy32) async {
-    return const IdentityKeyPair(publicKeyBase64Url: 'fake-identity-public-b64url', privateKeyBase64Url: 'fake-identity-private-b64url');
-  }
-
-  @override
-  Future<String> sign(String privateKeyBase64Url, List<int> bytes) async {
-    return 'fake-signature-base64url';
-  }
-
-  @override
-  Future<bool> verify(String publicKeyBase64Url, List<int> bytes, String signatureBase64Url) async {
-    return signatureBase64Url == 'fake-signature-base64url';
+  Future<void> renameFileOrDirectory(String oldPath, String newPath) async {
+    final gate = gateOnlyVaultA && !oldPath.contains('vault-a') ? null : renameGate;
+    if (gate != null) await gate.future;
+    final failure = renameFailure;
+    if (failure != null) throw failure;
+    final content = files.remove(oldPath);
+    if (content != null) files[newPath] = content;
   }
 }
 
 void main() {
-  final vaultRoot = p.join('vault');
-  final devicePath = p.join(vaultRoot, '.noetec', 'device.json');
+  group('DeviceServiceImpl —', () {
+    test('writes device.json atomically through tmp+rename', () async {
+      final fs = _ControlledFileSystem();
+      final service = DeviceServiceImpl(fs, FakeIdService());
+      final device = await service.ensureDevice('/vault', 'v1');
 
-  group('DeviceService —', () {
-    late FakeFileSystemService fs;
-    late FakeSecureKeyStore secureKeyStore;
-    late DeviceServiceImpl service;
-
-    setUp(() {
-      fs = FakeFileSystemService();
-      secureKeyStore = FakeSecureKeyStore();
-      service = DeviceServiceImpl(fs, FakeIdService(), FakeCryptoService(), secureKeyStore);
+      expect(fs.writtenPaths, [p.join('/vault', '.noetec', 'device.json.tmp')]);
+      expect(fs.files[p.join('/vault', '.noetec', 'device.json')], jsonEncode(device.toJson()));
+      expect(fs.files.containsKey(p.join('/vault', '.noetec', 'device.json.tmp')), isFalse);
     });
 
-    test('ensureDevice creates device.json when not exists', () async {
-      final device = await service.ensureDevice(vaultRoot, 'vault-id-1');
+    test('ensureDevice does not clobber an in-memory rename or HLC while a write is in flight', () async {
+      final fs = _ControlledFileSystem();
+      final service = DeviceServiceImpl(fs, FakeIdService());
+      await service.ensureDevice('/vault', 'v1');
 
-      expect(device.uuid, 'fixed-device-uuid');
-      expect(device.lastHlc, isNull);
-      expect(device.publicKey, isNotNull);
-      expect(fs.files.containsKey(devicePath), isTrue);
+      fs.renameGate = Completer<void>();
+      final rename = service.renameDevice('/vault', 'My Laptop');
+      final reensure = service.ensureDevice('/vault', 'v1');
+      final hlc = service.updateLastHlc('/vault', '1705312200000-0001-aaaaaaaa');
+      fs.renameGate!.complete();
+
+      await Future.wait([rename, reensure, hlc]);
+      final rawOnDisk = fs.files[p.join('/vault', '.noetec', 'device.json')]!;
+      final onDisk = DeviceIdentity.fromJson(jsonDecode(rawOnDisk) as Map<String, dynamic>);
+      expect(service.currentDevice!.name, 'My Laptop');
+      expect(service.currentDevice!.lastHlc, '1705312200000-0001-aaaaaaaa');
+      expect(onDisk.name, 'My Laptop');
+      expect(onDisk.lastHlc, '1705312200000-0001-aaaaaaaa');
     });
 
-    test('ensureDevice generates key pair for new device', () async {
-      final device = await service.ensureDevice(vaultRoot, 'vault-id-keys');
+    test('late HLC write from a closed vault does not overwrite the newly opened vault device', () async {
+      final fs = _ControlledFileSystem();
+      final service = DeviceServiceImpl(fs, FakeIdService());
+      await service.ensureDevice('/vault-a', 'va');
+      fs.gateOnlyVaultA = true;
+      fs.renameGate = Completer<void>();
+      final stale = service.updateLastHlc('/vault-a', '1705312200000-0001-aaaaaaaa');
 
-      expect(device.publicKey, 'fake-public-key-base64');
-      expect(await secureKeyStore.readDevicePrivateKey('vault-id-keys'), 'fake-private-key-base64');
+      service.clear();
+      await service.ensureDevice('/vault-b', 'vb');
+      final vaultBDevice = service.currentDevice!;
+      fs.renameGate!.complete();
+      await stale;
+
+      expect(service.currentDevice!.uuid, vaultBDevice.uuid);
+      expect(service.currentDevice!.lastHlc, isNull);
+      final rawVaultB = fs.files[p.join('/vault-b', '.noetec', 'device.json')]!;
+      final vaultBOnDisk = DeviceIdentity.fromJson(jsonDecode(rawVaultB) as Map<String, dynamic>);
+      expect(vaultBOnDisk.lastHlc, isNull);
     });
 
-    test('ensureDevice reads existing device.json', () async {
-      final existing = DeviceIdentity(uuid: 'existing-uuid', name: 'Existing', createdAt: DateTime(2026, 1, 1), lastHlc: null, publicKey: 'existing-public-key');
-      fs.files[devicePath] = jsonEncode(existing.toJson());
+    test('a failed rename preserves known-good device.json, removes .tmp, and keeps the chain usable', () async {
+      final fs = _ControlledFileSystem();
+      final service = DeviceServiceImpl(fs, FakeIdService());
+      final device = await service.ensureDevice('/vault', 'v1');
+      final devicePath = p.join('/vault', '.noetec', 'device.json');
+      final tmpPath = p.join('/vault', '.noetec', 'device.json.tmp');
+      final knownGood = fs.files[devicePath];
 
-      final device = await service.ensureDevice(vaultRoot, 'vault-id-2');
-      expect(device.uuid, 'existing-uuid');
-      expect(device.publicKey, 'existing-public-key');
-    });
+      fs.renameFailure = StateError('injected rename failure');
+      await expectLater(service.renameDevice('/vault', 'New Name'), throwsA(isA<StateError>()));
 
-    test('ensureDevice does not regenerate keys for existing device', () async {
-      final existing = DeviceIdentity(uuid: 'existing-uuid', name: 'Existing', createdAt: DateTime(2026, 1, 1), lastHlc: null, publicKey: 'original-public-key');
-      fs.files[devicePath] = jsonEncode(existing.toJson());
+      expect(fs.files[devicePath], knownGood);
+      expect(fs.files.containsKey(tmpPath), isFalse);
+      expect(service.currentDevice!.name, device.name);
 
-      await service.ensureDevice(vaultRoot, 'vault-id-no-regen');
-
-      expect(await secureKeyStore.hasDevicePrivateKey('vault-id-no-regen'), isFalse);
-    });
-
-    test('updateLastHlc persists updated lastHlc', () async {
-      await service.ensureDevice(vaultRoot, 'vault-id-3');
-      await service.updateLastHlc(vaultRoot, '1705312200000-0001-a1b2c3d4');
-
-      final content = jsonDecode(fs.files[devicePath]!) as Map<String, dynamic>;
-      expect(content['last_hlc'], '1705312200000-0001-a1b2c3d4');
+      fs.renameFailure = null;
+      final renamed = await service.renameDevice('/vault', 'New Name');
+      expect(renamed.name, 'New Name');
+      expect(fs.files.containsKey(tmpPath), isFalse);
     });
   });
 }

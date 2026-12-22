@@ -3,6 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
+import 'package:noetec/entity/page/block/block.dart';
 import 'package:noetec/entity/page/block/text/text.dart';
 import 'package:noetec/entity/page/block/text/text_segment.dart';
 import 'package:noetec/entity/page/page.dart';
@@ -34,29 +35,51 @@ class PageEditingSubsystem {
         _applyDeleteBack(page, block, flatOffset);
       case DeleteTextForwardAction(:final flatOffset):
         _applyDeleteForward(page, block, flatOffset);
-      case BlockSplitAction(:final splitOffset):
-        _applySplit(page, block, splitOffset);
+      case BlockSplitAction(:final splitOffset, :final newBlockId):
+        _applySplit(page, block, splitOffset, newBlockId: newBlockId);
       case ReplaceTextAction(:final flatStart, :final flatEnd, :final replacement):
         _applyReplace(block, flatStart, flatEnd, replacement);
       case PasteTextAction(:final flatOffset, :final clipboardContent):
         _applyInsertText(block, flatOffset, clipboardContent);
-      case DeleteSelectionAction():
-        break;
+      case DeleteSelectionAction(:final anchor, :final extent):
+        if (anchor != null && extent != null) {
+          final (first, last) = orderedCursors(page, anchor, extent);
+          if (first != null && last != null) {
+            if (first.blockId == last.blockId) {
+              _deleteSelectionSingleBlock(page, first, last);
+            } else {
+              _deleteSelectionMultiBlock(page, first, last);
+            }
+          }
+        } else {
+          final selection = page.selection.value;
+          if (selection is RangeSelectionEntity) {
+            _deleteSelectionRange(page, selection);
+          }
+        }
     }
   }
 
-  void insertText(int flatOffset, String text) {
-    final page = _pageSystem.getActivePage();
+  PageEntity? _resolvePage(String? pageId) => pageId != null ? _pageSystem.openPages[pageId] : _pageSystem.getActivePage();
+
+  void insertText(int flatOffset, String text, {String? pageId, String? blockId}) {
+    final page = _resolvePage(pageId);
     if (page == null) return;
 
-    final selection = page.selection.value;
-    if (selection is! SingleCursorSelectionEntity) return;
-
-    final cursor = selection.cursorPos;
-    if (cursor is! CursorPositionInTextBlock) return;
-
-    final block = page.getBlockById(cursor.blockId);
-    if (block is! TextBlockEntity) return;
+    final TextBlockEntity block;
+    if (blockId != null) {
+      final target = page.getBlockById(blockId);
+      if (target is! TextBlockEntity) return;
+      block = target;
+    } else {
+      final selection = page.selection.value;
+      if (selection is! SingleCursorSelectionEntity) return;
+      final cursor = selection.cursorPos;
+      if (cursor is! CursorPositionInTextBlock) return;
+      final target = page.getBlockById(cursor.blockId);
+      if (target is! TextBlockEntity) return;
+      block = target;
+    }
 
     _applyInsertText(block, flatOffset, text);
 
@@ -65,11 +88,11 @@ class PageEditingSubsystem {
 
     page.selection.value = SingleCursorSelectionEntity(cursorPos: newCursorPos);
 
-    _dispatcher.dispatch(InsertTextAction(blockId: cursor.blockId, flatOffset: flatOffset, text: text));
+    _dispatcher.dispatch(page.id, InsertTextAction(blockId: block.id, flatOffset: flatOffset, text: text));
   }
 
-  void deleteTextBack(int flatOffset) {
-    final page = _pageSystem.getActivePage();
+  void deleteTextBack(int flatOffset, {String? pageId}) {
+    final page = _resolvePage(pageId);
     if (page == null) return;
 
     final selection = page.selection.value;
@@ -83,6 +106,9 @@ class PageEditingSubsystem {
 
     if (flatOffset <= 0) {
       _mergeWithPreviousBlock(page, block);
+      // The merge is part of the operation: record it so recovery can replay
+      // the complete result instead of silently losing the block join.
+      _dispatcher.dispatch(page.id, DeleteTextBackAction(blockId: cursor.blockId, flatOffset: flatOffset));
       return;
     }
 
@@ -93,11 +119,11 @@ class PageEditingSubsystem {
 
     page.selection.value = SingleCursorSelectionEntity(cursorPos: newCursorPos);
 
-    _dispatcher.dispatch(DeleteTextBackAction(blockId: cursor.blockId, flatOffset: flatOffset));
+    _dispatcher.dispatch(page.id, DeleteTextBackAction(blockId: cursor.blockId, flatOffset: flatOffset));
   }
 
-  void deleteTextForward(int flatOffset) {
-    final page = _pageSystem.getActivePage();
+  void deleteTextForward(int flatOffset, {String? pageId}) {
+    final page = _resolvePage(pageId);
     if (page == null) return;
 
     final selection = page.selection.value;
@@ -112,6 +138,8 @@ class PageEditingSubsystem {
     final totalLength = block.computeAllSegmentsText().length;
     if (flatOffset >= totalLength) {
       _mergeWithNextBlock(page, block);
+      // Record the merge so recovery replays the complete operation.
+      _dispatcher.dispatch(page.id, DeleteTextForwardAction(blockId: cursor.blockId, flatOffset: flatOffset));
       return;
     }
 
@@ -121,11 +149,11 @@ class PageEditingSubsystem {
 
     page.selection.value = SingleCursorSelectionEntity(cursorPos: newCursorPos);
 
-    _dispatcher.dispatch(DeleteTextForwardAction(blockId: cursor.blockId, flatOffset: flatOffset));
+    _dispatcher.dispatch(page.id, DeleteTextForwardAction(blockId: cursor.blockId, flatOffset: flatOffset));
   }
 
-  void splitBlock(int splitOffset) {
-    final page = _pageSystem.getActivePage();
+  void splitBlock(int splitOffset, {String? pageId}) {
+    final page = _resolvePage(pageId);
     if (page == null) return;
 
     final selection = page.selection.value;
@@ -137,57 +165,72 @@ class PageEditingSubsystem {
     final block = page.getBlockById(cursor.blockId);
     if (block is! TextBlockEntity) return;
 
-    final newBlock = _applySplit(page, block, splitOffset);
+    final newBlockId = _idService.generateId();
+    final newBlock = _applySplit(page, block, splitOffset, newBlockId: newBlockId);
 
     page.selection.value = SingleCursorSelectionEntity(cursorPos: CursorPositionInTextBlock(blockId: newBlock.id, segmentIndex: 0, offset: 0));
 
-    _dispatcher.dispatch(BlockSplitAction(blockId: cursor.blockId, splitOffset: splitOffset));
+    _dispatcher.dispatch(page.id, BlockSplitAction(blockId: cursor.blockId, splitOffset: splitOffset, newBlockId: newBlockId));
   }
 
-  void replaceText(int flatStart, int flatEnd, String replacement) {
-    final page = _pageSystem.getActivePage();
+  void replaceText(int flatStart, int flatEnd, String replacement, {String? pageId, String? blockId}) {
+    final page = _resolvePage(pageId);
     if (page == null) return;
 
-    final selection = page.selection.value;
-    if (selection is! SingleCursorSelectionEntity) return;
-
-    final cursor = selection.cursorPos;
-    if (cursor is! CursorPositionInTextBlock) return;
-
-    final block = page.getBlockById(cursor.blockId);
-    if (block is! TextBlockEntity) return;
+    final TextBlockEntity block;
+    if (blockId != null) {
+      final target = page.getBlockById(blockId);
+      if (target is! TextBlockEntity) return;
+      block = target;
+    } else {
+      final selection = page.selection.value;
+      if (selection is! SingleCursorSelectionEntity) return;
+      final cursor = selection.cursorPos;
+      if (cursor is! CursorPositionInTextBlock) return;
+      final target = page.getBlockById(cursor.blockId);
+      if (target is! TextBlockEntity) return;
+      block = target;
+    }
 
     _applyReplace(block, flatStart, flatEnd, replacement);
 
     final newFlatOffset = flatStart + replacement.length;
     page.selection.value = SingleCursorSelectionEntity(cursorPos: block.cursorPosFromFlatOffset(newFlatOffset));
 
-    _dispatcher.dispatch(ReplaceTextAction(blockId: cursor.blockId, flatStart: flatStart, flatEnd: flatEnd, replacement: replacement));
+    _dispatcher.dispatch(page.id, ReplaceTextAction(blockId: block.id, flatStart: flatStart, flatEnd: flatEnd, replacement: replacement));
   }
 
-  void deleteSelection() {
-    final page = _pageSystem.getActivePage();
+  void deleteSelection({String? pageId, RangeSelectionEntity? selection}) {
+    final page = _resolvePage(pageId);
     if (page == null) return;
 
-    final selection = page.selection.value;
-    if (selection is! RangeSelectionEntity) return;
+    final target = selection ?? page.selection.value;
+    if (target is! RangeSelectionEntity) return;
 
+    final range = _deleteSelectionRange(page, target);
+    if (range == null) return;
+
+    // Capture the deleted range in the action: after a reload there is no UI
+    // selection, so replay must not depend on it.
+    _dispatcher.dispatch(page.id, DeleteSelectionAction(blockId: range.first.blockId, anchor: range.first, extent: range.last));
+  }
+
+  ({CursorPositionInTextBlock first, CursorPositionInTextBlock last})? _deleteSelectionRange(PageEntity page, RangeSelectionEntity selection) {
     final anchor = selection.anchor;
     final extent = selection.extent;
     if (anchor is! CursorPositionInTextBlock || extent is! CursorPositionInTextBlock) {
-      return;
+      return null;
     }
 
     final (first, last) = orderedCursors(page, anchor, extent);
-    if (first == null || last == null) return;
+    if (first == null || last == null) return null;
 
     if (first.blockId == last.blockId) {
       _deleteSelectionSingleBlock(page, first, last);
     } else {
       _deleteSelectionMultiBlock(page, first, last);
     }
-
-    _dispatcher.dispatch(DeleteSelectionAction(blockId: first.blockId));
+    return (first: first, last: last);
   }
 
   void _applyInsertText(TextBlockEntity block, int flatOffset, String text) {
@@ -199,6 +242,7 @@ class PageEditingSubsystem {
     final newSegments = List<TextSegment>.from(block.segments);
     newSegments[insertionPos.segmentIndex] = newSegment;
     block.segments.replaceRange(0, block.segments.length, newSegments);
+    block.hasContent = true;
   }
 
   void _applyDeleteBack(PageEntity page, TextBlockEntity block, int flatOffset) {
@@ -238,15 +282,20 @@ class PageEditingSubsystem {
     block.segments.replaceRange(0, block.segments.length, newSegments);
   }
 
-  TextBlockEntity _applySplit(PageEntity page, TextBlockEntity block, int splitOffset) {
+  TextBlockEntity _applySplit(PageEntity page, TextBlockEntity block, int splitOffset, {String? newBlockId}) {
     final (beforeSegments, afterSegments) = splitSegmentsAt(List.of(block.segments), splitOffset);
 
     final normalizedBefore = beforeSegments.isEmpty ? [const TextSegment(text: '')] : beforeSegments;
     final normalizedAfter = afterSegments.isEmpty ? [const TextSegment(text: '')] : afterSegments;
 
     block.segments.replaceRange(0, block.segments.length, normalizedBefore);
+    block.hasContent = true;
 
-    final newBlock = TextBlockEntity(id: _idService.generateId(), parentId: block.parentId, segments: normalizedAfter);
+    // The block ID is supplied by the caller for live edits (generated once at
+    // dispatch time and recorded in BlockSplitAction.newBlockId) so replay
+    // reproduces the original identity; only a legacy/call-site-constructed
+    // split without an action generates one here.
+    final newBlock = TextBlockEntity(id: newBlockId ?? _idService.generateId(), parentId: block.parentId, segments: normalizedAfter, wireType: block.wireType);
 
     final siblings = block.parentId == null ? page.rootBlocks : (page.getBlockById(block.parentId!)?.children ?? page.rootBlocks);
     final currentIndex = siblings.indexOf(block);
@@ -270,51 +319,67 @@ class PageEditingSubsystem {
 
     final normalized = normalizeSegments(newSegs);
     block.segments.replaceRange(0, block.segments.length, normalized);
+    block.hasContent = true;
   }
 
   void _mergeWithPreviousBlock(PageEntity page, TextBlockEntity block) {
-    final ids = page.flatBlockIds();
-    final idx = ids.indexOf(block.id);
+    final siblings = _siblingsOf(page, block);
+    final idx = siblings.indexOf(block);
     if (idx <= 0) return;
 
-    final prevBlock = page.getBlockById(ids[idx - 1]);
+    final prevBlock = siblings[idx - 1];
     if (prevBlock is! TextBlockEntity) return;
 
     _mergeBlocks(page, prevBlock, block);
   }
 
   void _mergeWithNextBlock(PageEntity page, TextBlockEntity block) {
-    final ids = page.flatBlockIds();
-    final idx = ids.indexOf(block.id);
-    if (idx == -1 || idx >= ids.length - 1) return;
+    final siblings = _siblingsOf(page, block);
+    final idx = siblings.indexOf(block);
+    if (idx == -1 || idx >= siblings.length - 1) return;
 
-    final nextBlock = page.getBlockById(ids[idx + 1]);
+    final nextBlock = siblings[idx + 1];
     if (nextBlock is! TextBlockEntity) return;
 
     _mergeBlocks(page, block, nextBlock);
   }
 
+  static List<BlockEntity> _siblingsOf(PageEntity page, TextBlockEntity block) {
+    if (block.parentId == null) return page.rootBlocks;
+    return page.getBlockById(block.parentId!)?.children ?? const <BlockEntity>[];
+  }
+
   void _mergeBlocks(PageEntity page, TextBlockEntity leftBlock, TextBlockEntity rightBlock) {
+    // Container merging does not implicitly merge child paragraphs, and
+    // retiring a block with properties requires an explicit resolution
+    // (02-page-editing-and-saving.spec §Block operations).
+    if (leftBlock.parentId != rightBlock.parentId || leftBlock.wireType != rightBlock.wireType || leftBlock.children.isNotEmpty || rightBlock.children.isNotEmpty) {
+      return;
+    }
     final leftText = leftBlock.computeAllSegmentsText();
     final leftEmpty = leftText.isEmpty;
     final rightEmpty = rightBlock.computeAllSegmentsText().isEmpty;
 
     if (leftEmpty) {
+      if (leftBlock.props?.isNotEmpty ?? false) return;
       page.removeBlock(leftBlock.id);
       page.selection.value = SingleCursorSelectionEntity(cursorPos: rightBlock.cursorPosFromFlatOffset(0));
       return;
     }
 
     if (rightEmpty) {
+      if (rightBlock.props?.isNotEmpty ?? false) return;
       page.removeBlock(rightBlock.id);
       page.selection.value = SingleCursorSelectionEntity(cursorPos: leftBlock.cursorPosFromFlatOffset(leftText.length));
       return;
     }
 
+    if (rightBlock.props?.isNotEmpty ?? false) return;
     final joinOffset = leftText.length;
     final mergedSegments = [...leftBlock.segments, ...rightBlock.segments];
 
     leftBlock.segments.replaceRange(0, leftBlock.segments.length, mergedSegments);
+    leftBlock.hasContent = true;
     page.removeBlock(rightBlock.id);
 
     page.selection.value = SingleCursorSelectionEntity(cursorPos: leftBlock.cursorPosFromFlatOffset(joinOffset));
@@ -338,6 +403,7 @@ class PageEditingSubsystem {
     final normalized = normalizeSegments(newSegs);
 
     block.segments.replaceRange(0, block.segments.length, normalized);
+    block.hasContent = true;
 
     page.selection.value = SingleCursorSelectionEntity(cursorPos: block.cursorPosFromFlatOffset(firstFlat));
   }
@@ -346,6 +412,11 @@ class PageEditingSubsystem {
     final firstBlock = page.getBlockById(first.blockId);
     final lastBlock = page.getBlockById(last.blockId);
     if (firstBlock is! TextBlockEntity || lastBlock is! TextBlockEntity) return;
+    // Ancestor/descendant ranges or container blocks have undefined merge and
+    // property semantics: refuse rather than merging a subtree into itself.
+    if (firstBlock.children.isNotEmpty || lastBlock.children.isNotEmpty || _isAncestor(page, firstBlock, lastBlock) || _isAncestor(page, lastBlock, firstBlock)) {
+      return;
+    }
 
     final firstFlat = firstBlock.flatOffsetFromCursor(first.segmentIndex, first.offset);
     final lastFlat = lastBlock.flatOffsetFromCursor(last.segmentIndex, last.offset);
@@ -365,8 +436,19 @@ class PageEditingSubsystem {
     final normalized = normalizeSegments(mergedSegs);
 
     firstBlock.segments.replaceRange(0, firstBlock.segments.length, normalized);
+    firstBlock.hasContent = true;
     page.removeBlock(lastBlock.id);
 
     page.selection.value = SingleCursorSelectionEntity(cursorPos: firstBlock.cursorPosFromFlatOffset(firstFlat));
+  }
+
+  static bool _isAncestor(PageEntity page, BlockEntity ancestor, BlockEntity node) {
+    var current = node.parentId;
+    final seen = <String>{};
+    while (current != null && seen.add(current)) {
+      if (current == ancestor.id) return true;
+      current = page.getBlockById(current)?.parentId;
+    }
+    return false;
   }
 }

@@ -7,21 +7,55 @@ import 'package:command_it/command_it.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:noetec/service/crypto_service.dart';
-import 'package:noetec/service/user_device_controller.dart';
-import 'package:noetec/systems/sync_system/registry/registry_models.dart';
+import 'package:noetec/service/onboarding_service.dart';
+import 'package:noetec/systems/registry_system/registry_models.dart';
+import 'package:noetec/systems/user_device_system/user_device_controller.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
 import 'package:watch_it/watch_it.dart';
 
-/// The settings panel: vault switching plus the user & device management UI
-/// (NOET-33).
+/// The settings panel: vault switching plus the user & device management UI.
 ///
 /// The panel is a pure view over [UserDeviceController]: it watches the
 /// [UserDeviceController.state] notifier and routes user actions through the
 /// controller's commands. The identity seed is shown only on explicit user
 /// action and never stored in widget state or the controller.
-class SettingsPanel extends WatchingWidget {
+class SettingsPanel extends WatchingStatefulWidget {
   const SettingsPanel({super.key});
+
+  @override
+  State<SettingsPanel> createState() => _SettingsPanelState();
+}
+
+class _SettingsPanelState extends State<SettingsPanel> {
+  late final VaultSystem _vaultSystem;
+  bool _refreshScheduled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _vaultSystem = di<VaultSystem>();
+    _vaultSystem.currentVault.addListener(_scheduleRefresh);
+    _scheduleRefresh();
+  }
+
+  @override
+  void dispose() {
+    _vaultSystem.currentVault.removeListener(_scheduleRefresh);
+    super.dispose();
+  }
+
+  void _scheduleRefresh() {
+    if (_refreshScheduled) return;
+    _refreshScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _refreshScheduled = false;
+      if (!mounted) return;
+      final controller = di<UserDeviceController>();
+      if (controller.state.value == null && !controller.refreshCommand.isRunning.value) {
+        controller.refreshCommand.run();
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -29,12 +63,6 @@ class SettingsPanel extends WatchingWidget {
     final snapshot = watchValue<UserDeviceController, UserDeviceSnapshot?>((c) => c.state);
 
     _registerErrorHandlers(context, controller);
-
-    // Populate the snapshot the first time the panel is built (and again
-    // after a vault change, which resets [snapshot] to null).
-    if (snapshot == null) {
-      controller.refreshCommand.run();
-    }
 
     return Padding(
       padding: const EdgeInsets.all(16),
@@ -74,11 +102,13 @@ class SettingsPanel extends WatchingWidget {
   /// Wires every command's `.errors` to a snackbar with a short,
   /// user-presentable message ([UserDeviceError.message]).
   void _registerErrorHandlers(BuildContext context, UserDeviceController controller) {
-    _onCommandError<UserDeviceController, ({String name, String publicKeyBase64Url})?>(context, (c) => c.addUserCommand.errors);
+    _onCommandError<UserDeviceController, ({String participantName})?>(context, (c) => c.createInvitationCommand.errors);
+    _onCommandError<UserDeviceController, String?>(context, (c) => c.cancelInvitationCommand.errors);
+    _onCommandError<UserDeviceController, String?>(context, (c) => c.confirmInvitationCommand.errors);
+    _onCommandError<UserDeviceController, ({String payload, String userName})?>(context, (c) => c.joinInvitationCommand.errors);
     _onCommandError<UserDeviceController, String?>(context, (c) => c.revokeUserCommand.errors);
     _onCommandError<UserDeviceController, String?>(context, (c) => c.revokeDeviceCommand.errors);
     _onCommandError<UserDeviceController, String?>(context, (c) => c.renameDeviceCommand.errors);
-    _onCommandError<UserDeviceController, ({String ownerName, String? deviceName})?>(context, (c) => c.bootstrapOwnerCommand.errors);
     _onCommandError<UserDeviceController, ({String mnemonic, String? deviceName})?>(context, (c) => c.restoreIdentityCommand.errors);
   }
 
@@ -94,7 +124,7 @@ class SettingsPanel extends WatchingWidget {
   }
 }
 
-/// A one-time display of the 24-word recovery seed (ADR-0007 §2).
+/// A one-time display of the 24-word recovery seed (sync-security-v3 §3.3).
 ///
 /// Shared by the "show seed on demand" action and the one-time backup shown
 /// after a fresh identity is created. The seed is only ever passed in by the
@@ -135,14 +165,16 @@ class SeedRevealDialog extends StatelessWidget {
 }
 
 /// The "Your identity" area, shown only while the open vault has no local
-/// identity (the operator is `null`). It makes the otherwise-unreachable
-/// management surface usable for a real user:
+/// identity (the operator is `null`). Under sync-security-v3 §2/§3.1 the
+/// owner is established when the vault is created, so a vault without an
+/// established owner is not a reachable state and no "become the owner"
+/// bootstrap affordance exists. The identity actions offered here:
 ///
-/// - a vault with **no owner** (`users.json` absent) can become the owner —
-///   this generates the owner identity + first device and writes the registry
-///   files, then shows the 24-word seed once;
-/// - a vault that **already has an owner** but whose local device has no
-///   identity can be restored from the user's 24-word seed.
+/// - restoring an already-authorized user's identity from their 24-word seed
+///   (§3.3 authorized recovery) — e.g. a fresh device of an owned vault;
+/// - joining the vault through a trusted invitation (§3.2 steps 2–3/5) — a
+///   new participant device that received an invitation payload from the
+///   owner out-of-band.
 ///
 /// The user/device management sections below are always rendered; without a
 /// local identity they simply show no operator and the owner-only actions.
@@ -154,11 +186,10 @@ class _IdentitySection extends WatchingWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final canBootstrap = controller.canBootstrapOwner;
 
     // Only reached when the local identity is absent (the section is hidden
-    // otherwise). In that state the vault either has no owner yet (bootstrap)
-    // or has an owner this device can re-join via its seed (restore).
+    // otherwise). In that state the vault has an owner this device can
+    // re-join via its seed (restore) or join via a trusted invitation.
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -171,119 +202,36 @@ class _IdentitySection extends WatchingWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'No identity is set up for this device in this vault yet. Set up or restore your identity to manage users and devices.',
+                  'No identity is set up for this device in this vault yet. Restore your identity or join with an invitation to manage users and devices.',
                   style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                 ),
                 const SizedBox(height: 12),
-                if (canBootstrap)
-                  FilledButton.icon(
-                    icon: const Icon(Icons.person_add_alt_1, size: 18),
-                    label: const Text('Become the owner'),
-                    onPressed: () => showDialog<void>(
-                      context: context,
-                      builder: (dialogContext) => _SetupOwnerDialog(controller: controller),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilledButton.icon(
+                      icon: const Icon(Icons.restore, size: 18),
+                      label: const Text('Restore from recovery seed'),
+                      onPressed: () => showDialog<void>(
+                        context: context,
+                        builder: (dialogContext) => _RestoreSeedDialog(controller: controller),
+                      ),
                     ),
-                  )
-                else
-                  FilledButton.icon(
-                    icon: const Icon(Icons.restore, size: 18),
-                    label: const Text('Restore from recovery seed'),
-                    onPressed: () => showDialog<void>(
-                      context: context,
-                      builder: (dialogContext) => _RestoreSeedDialog(controller: controller),
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.mail_outline, size: 18),
+                      label: const Text('Join via invitation'),
+                      onPressed: () => showDialog<void>(
+                        context: context,
+                        builder: (dialogContext) => _JoinInvitationDialog(controller: controller),
+                      ),
                     ),
-                  ),
+                  ],
+                ),
               ],
             ),
           ),
         ),
-      ],
-    );
-  }
-}
-
-/// The "become the owner" dialog. Collects an owner name (and optional device
-/// name) and runs the [UserDeviceController.bootstrapOwnerCommand]; on success
-/// the panel's [SeedRevealDialog] (wired via the command results) reveals the
-/// 24-word seed. The dialog pops itself immediately so the panel's seed
-/// handler is the sole dialog on screen.
-class _SetupOwnerDialog extends StatefulWidget {
-  const _SetupOwnerDialog({required this.controller});
-
-  final UserDeviceController controller;
-
-  @override
-  State<_SetupOwnerDialog> createState() => _SetupOwnerDialogState();
-}
-
-class _SetupOwnerDialogState extends State<_SetupOwnerDialog> {
-  final _nameController = TextEditingController();
-  final _deviceController = TextEditingController();
-
-  @override
-  void dispose() {
-    _nameController.dispose();
-    _deviceController.dispose();
-    super.dispose();
-  }
-
-  /// Submits the owner name, creates the identity, and reveals the one-time
-  /// 24-word seed. The command is awaited ([Command.runAsync]) so the mnemonic
-  /// is returned directly (no result-routing); the seed is then pushed on the
-  /// root navigator, which stays valid after this dialog pops. Errors are
-  /// surfaced by the panel's error snackbar (registered on the command's
-  /// `.errors`), so the rethrow here is swallowed.
-  Future<void> _submit() async {
-    final name = _nameController.text.trim();
-    if (name.isEmpty) return;
-    final deviceName = _deviceController.text.trim();
-    try {
-      final mnemonic = await widget.controller.bootstrapOwnerCommand.runAsync((ownerName: name, deviceName: deviceName.isEmpty ? null : deviceName));
-      if (!mounted) return;
-      // Reveal the one-time 24-word seed (ADR-0007 §2) on top of this dialog;
-      // the setup dialog stays open underneath and is dismissed once the seed
-      // is closed.
-      await showDialog<void>(
-        context: context,
-        builder: (_) => SeedRevealDialog(seed: mnemonic),
-      );
-      if (!mounted) return;
-      Navigator.of(context).pop();
-    } catch (_) {
-      // Already surfaced as a snackbar by the panel's error handler.
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AlertDialog(
-      title: const Text('Become the owner'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _nameController,
-            autofocus: true,
-            decoration: const InputDecoration(labelText: 'Your name', hintText: 'e.g. Jane'),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _deviceController,
-            decoration: const InputDecoration(labelText: 'Device name (optional)', hintText: 'e.g. My Laptop'),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            'This creates your identity and makes you the owner of this vault. A 24-word recovery seed will be shown once for backup.',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-          ),
-        ],
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
-        // Always enabled; an empty name is a no-op in [_submit] (the
-        // controller text is not reactive, so gating `onPressed` on it would
-        // leave the button dead until an unrelated rebuild).
-        FilledButton(onPressed: _submit, child: const Text('Create')),
       ],
     );
   }
@@ -368,6 +316,210 @@ class _RestoreSeedDialogState extends State<_RestoreSeedDialog> {
   }
 }
 
+/// The "join via invitation" dialog (sync-security-v3 §3.2 steps 2–3/5, the
+/// participant side). Collects the invitation payload received out-of-band
+/// from the owner and the participant's display name, runs
+/// [UserDeviceController.joinInvitationCommand], and reveals the resulting
+/// join request for delivery back to the owner. The owner key binding is
+/// established locally from the payload — never from the shared folder.
+class _JoinInvitationDialog extends StatefulWidget {
+  const _JoinInvitationDialog({required this.controller});
+
+  final UserDeviceController controller;
+
+  @override
+  State<_JoinInvitationDialog> createState() => _JoinInvitationDialogState();
+}
+
+class _JoinInvitationDialogState extends State<_JoinInvitationDialog> {
+  final _payloadController = TextEditingController();
+  final _nameController = TextEditingController();
+
+  @override
+  void dispose() {
+    _payloadController.dispose();
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final payload = _payloadController.text.trim();
+    final name = _nameController.text.trim();
+    if (payload.isEmpty || name.isEmpty) return;
+    try {
+      final request = await widget.controller.joinInvitationCommand.runAsync((payload: payload, userName: name));
+      if (!mounted || request == null) return;
+      await showDialog<void>(
+        context: context,
+        builder: (_) => _JoinRequestRevealDialog(userName: name, requestPayload: request),
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop();
+    } catch (_) {
+      // Already surfaced as a snackbar by the panel's error handler.
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Join via invitation'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _payloadController,
+            autofocus: true,
+            maxLines: 3,
+            decoration: const InputDecoration(labelText: 'Invitation', hintText: 'Paste the invitation the owner sent you'),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _nameController,
+            decoration: const InputDecoration(labelText: 'Your name', hintText: 'e.g. Alice'),
+            onSubmitted: (_) => _submit(),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'The invitation establishes this vault\'s owner key on this device and creates your identity. The owner confirms you before you get access.',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        FilledButton(onPressed: _submit, child: const Text('Join')),
+      ],
+    );
+  }
+}
+
+/// The owner-side confirmation dialog (sync-security-v3 §3.2 step 4): the
+/// owner pastes the participant's join request; the controller verifies the
+/// pending invitation, the secret, and the key-possession proof before the
+/// service publishes the signed authorization.
+class _ConfirmInvitationDialog extends StatefulWidget {
+  const _ConfirmInvitationDialog({required this.controller, required this.invitation});
+
+  final UserDeviceController controller;
+  final InvitationSummary invitation;
+
+  @override
+  State<_ConfirmInvitationDialog> createState() => _ConfirmInvitationDialogState();
+}
+
+class _ConfirmInvitationDialogState extends State<_ConfirmInvitationDialog> {
+  final _requestController = TextEditingController();
+
+  @override
+  void dispose() {
+    _requestController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final request = _requestController.text.trim();
+    if (request.isEmpty) return;
+    Navigator.of(context).pop();
+    widget.controller.confirmInvitationCommand.run(request);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Confirm ${widget.invitation.participantName}'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _requestController,
+            autofocus: true,
+            maxLines: 3,
+            decoration: const InputDecoration(labelText: 'Join request', hintText: "Paste the participant's join request"),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'The join request proves the participant holds the private key for the public key they present. Confirming publishes their signed authorization.',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+        FilledButton(onPressed: _submit, child: const Text('Confirm')),
+      ],
+    );
+  }
+}
+
+/// A pending-invitation row in the users section.
+class _InvitationTile extends StatelessWidget {
+  const _InvitationTile({required this.invitation, required this.onConfirm, required this.onCancel});
+
+  final InvitationSummary invitation;
+  final VoidCallback onConfirm;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      child: ListTile(
+        dense: true,
+        leading: Icon(Icons.mail_outline, color: theme.colorScheme.primary),
+        title: Text('${invitation.participantName} (invited)', overflow: TextOverflow.ellipsis),
+        subtitle: Text('Awaiting join request', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(icon: const Icon(Icons.how_to_reg_outlined, size: 18), tooltip: 'Confirm join request', onPressed: onConfirm),
+            IconButton(icon: const Icon(Icons.cancel_outlined, size: 18), tooltip: 'Cancel invitation', onPressed: onCancel),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A one-time display of the participant's join request (sync-security-v3
+/// §3.2 step 3: the vault-specific public key plus the proof of possession)
+/// for out-of-band delivery back to the owner. Shown immediately and never
+/// stored.
+class _JoinRequestRevealDialog extends StatelessWidget {
+  const _JoinRequestRevealDialog({required this.userName, required this.requestPayload});
+
+  final String userName;
+  final String requestPayload;
+
+  @override
+  Widget build(BuildContext context) {
+    final messenger = ScaffoldMessenger.of(context);
+    return AlertDialog(
+      title: const Text('Join request'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Send this join request to the owner of the vault. They confirm it before $userName can participate.'),
+          const SizedBox(height: 12),
+          SelectableText(requestPayload, style: const TextStyle(fontFamily: 'monospace')),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close')),
+        FilledButton(
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: requestPayload));
+            messenger.showSnackBar(const SnackBar(content: Text('Join request copied to clipboard')));
+          },
+          child: const Text('Copy'),
+        ),
+      ],
+    );
+  }
+}
+
 /// The "this device" area: name, public key, and the rename + show-seed
 /// actions.
 class _DeviceSection extends WatchingWidget {
@@ -410,7 +562,6 @@ class _DeviceSection extends WatchingWidget {
                       IconButton(icon: const Icon(Icons.edit, size: 18), tooltip: 'Rename device', onPressed: () => _renameDevice(context)),
                     ],
                   ),
-                  _KeyRow(publicKey: device.publicKey, label: 'Public key'),
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: OutlinedButton.icon(onPressed: () => _showSeed(context), icon: const Icon(Icons.key, size: 18), label: const Text('Show recovery seed')),
@@ -431,12 +582,18 @@ class _DeviceSection extends WatchingWidget {
   }
 
   void _showSeed(BuildContext context) async {
-    final seed = await controller.showSeed();
-    if (seed == null || !context.mounted) return;
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => SeedRevealDialog(seed: seed),
-    );
+    try {
+      final seed = await controller.showSeed();
+      if (seed == null || !context.mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) => SeedRevealDialog(seed: seed),
+      );
+    } on Object catch (error) {
+      if (!context.mounted) return;
+      final message = error is UserDeviceError ? error.message : 'Could not load the recovery seed.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    }
   }
 }
 
@@ -476,7 +633,7 @@ class _UsersSectionState extends State<_UsersSection> {
             const Expanded(
               child: _SectionTitle(icon: Icons.people_outline, title: 'Users'),
             ),
-            if (isOwner) IconButton(icon: const Icon(Icons.person_add_alt_1_outlined, size: 18), tooltip: 'Add user', onPressed: () => _addUser(context)),
+            if (isOwner) IconButton(icon: const Icon(Icons.person_add_alt_1_outlined, size: 18), tooltip: 'Add user', onPressed: () => _inviteUser(context)),
           ],
         ),
         if (users == null)
@@ -494,14 +651,48 @@ class _UsersSectionState extends State<_UsersSection> {
               onToggleRevealed: () => _toggleRevealed(user.userId),
               onRevoke: () => _revokeUser(context, user),
             ),
+        // Pending invitations (§3.2 step 1): awaiting the participant's join
+        // request. Used/cancelled ones stay in the local store but are not
+        // actionable, so only pending ones render.
+        for (final invitation in widget.snapshot.invitations)
+          if (invitation.status == 'pending')
+            _InvitationTile(invitation: invitation, onConfirm: () => _confirmInvitation(context, invitation), onCancel: () => _cancelInvitation(context, invitation)),
       ],
     );
   }
 
-  void _addUser(BuildContext context) {
+  void _inviteUser(BuildContext context) {
     showDialog<void>(
       context: context,
-      builder: (dialogContext) => _AddUserDialog(controller: widget.controller),
+      builder: (dialogContext) => _InviteUserDialog(controller: widget.controller),
+    );
+  }
+
+  void _confirmInvitation(BuildContext context, InvitationSummary invitation) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => _ConfirmInvitationDialog(controller: widget.controller, invitation: invitation),
+    );
+  }
+
+  void _cancelInvitation(BuildContext context, InvitationSummary invitation) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Cancel invitation'),
+        content: Text('Cancel the invitation for ${invitation.participantName}? A cancelled invitation cannot be used to join.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Keep')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error, foregroundColor: Theme.of(context).colorScheme.onError),
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              widget.controller.cancelInvitationCommand.run(invitation.id);
+            },
+            child: const Text('Cancel invitation'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -539,16 +730,6 @@ class _DevicesSection extends StatefulWidget {
 }
 
 class _DevicesSectionState extends State<_DevicesSection> {
-  final Set<String> _revealed = {};
-
-  void _toggleRevealed(String deviceUuid) {
-    setState(() {
-      if (!_revealed.add(deviceUuid)) {
-        _revealed.remove(deviceUuid);
-      }
-    });
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -567,14 +748,7 @@ class _DevicesSectionState extends State<_DevicesSection> {
           )
         else ...[
           const SizedBox(height: 8),
-          for (final device in registry.devices)
-            _DeviceTile(
-              device: device,
-              isLocal: device.deviceUuid == localDeviceUuid,
-              isRevealed: _revealed.contains(device.deviceUuid),
-              onToggleRevealed: () => _toggleRevealed(device.deviceUuid),
-              onRevoke: () => _revokeDevice(context, device),
-            ),
+          for (final device in registry.devices) _DeviceTile(device: device, isLocal: device.deviceId == localDeviceUuid, onRevoke: () => _revokeDevice(context, device)),
         ],
       ],
     );
@@ -585,14 +759,14 @@ class _DevicesSectionState extends State<_DevicesSection> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Revoke device'),
-        content: Text('Revoke "${device.deviceName}" (${device.deviceUuid})? This device will lose access to the vault.'),
+        content: Text('Revoke "${device.name}" (${device.deviceId})? This device will lose access to the vault.'),
         actions: [
           TextButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Cancel')),
           FilledButton(
             style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error, foregroundColor: Theme.of(context).colorScheme.onError),
             onPressed: () {
               Navigator.of(dialogContext).pop();
-              widget.controller.revokeDeviceCommand.run(device.deviceUuid);
+              widget.controller.revokeDeviceCommand.run(device.deviceId);
             },
             child: const Text('Revoke'),
           ),
@@ -677,12 +851,10 @@ class _UserTile extends StatelessWidget {
 
 /// A device row in the operator's device list.
 class _DeviceTile extends StatelessWidget {
-  const _DeviceTile({required this.device, required this.isLocal, required this.isRevealed, required this.onToggleRevealed, required this.onRevoke});
+  const _DeviceTile({required this.device, required this.isLocal, required this.onRevoke});
 
   final DeviceRecord device;
   final bool isLocal;
-  final bool isRevealed;
-  final VoidCallback onToggleRevealed;
   final VoidCallback onRevoke;
 
   @override
@@ -696,9 +868,9 @@ class _DeviceTile extends StatelessWidget {
           ListTile(
             dense: true,
             leading: Icon(isLocal ? Icons.desktop_windows_outlined : Icons.tablet_mac_outlined, color: theme.colorScheme.primary),
-            title: Text(device.deviceName, overflow: TextOverflow.ellipsis),
+            title: Text(device.name, overflow: TextOverflow.ellipsis),
             subtitle: Text(
-              device.deviceUuid,
+              device.deviceId,
               style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
               overflow: TextOverflow.ellipsis,
             ),
@@ -711,9 +883,7 @@ class _DeviceTile extends StatelessWidget {
               ],
             ),
           ),
-          if (!device.isRemoved)
-            _KeyRow(publicKey: device.devicePublicKey, label: 'Public key', revealed: isRevealed, onToggleReveal: onToggleRevealed)
-          else
+          if (device.isRemoved)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: Text('Revoked', style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error)),
@@ -792,83 +962,120 @@ class _KeyRow extends StatelessWidget {
   }
 }
 
-/// The "add a user" dialog: a display name plus the user's base64url
-/// Ed25519 identity public key (the new user's seed never leaves their own
-/// device — NOET-32 flow 3).
-class _AddUserDialog extends StatefulWidget {
-  const _AddUserDialog({required this.controller});
+/// The "invite a user" dialog (sync-security-v3 §3.2 step 1): the owner
+/// creates an individual invitation for one participant. The invitation is
+/// returned for out-of-band delivery to the participant (copy/paste or any
+/// other channel — §3.2 leaves the transport implementation-defined); it
+/// alone does not authorize participation, so there is deliberately no
+/// bare-public-key form here.
+class _InviteUserDialog extends StatefulWidget {
+  const _InviteUserDialog({required this.controller});
 
   final UserDeviceController controller;
 
   @override
-  State<_AddUserDialog> createState() => _AddUserDialogState();
+  State<_InviteUserDialog> createState() => _InviteUserDialogState();
 }
 
-class _AddUserDialogState extends State<_AddUserDialog> {
+class _InviteUserDialogState extends State<_InviteUserDialog> {
   final _nameController = TextEditingController();
-  final _keyController = TextEditingController();
-  bool _invalidKey = false;
 
   @override
   void dispose() {
     _nameController.dispose();
-    _keyController.dispose();
     super.dispose();
   }
 
-  bool _isValidKey(String value) {
-    try {
-      final bytes = base64UrlDecode(value);
-      return bytes.length == 32;
-    } on Exception {
-      return false;
-    }
-  }
-
-  void _submit() {
+  /// Creates the invitation and reveals its payload for one-time delivery.
+  /// The command is awaited ([Command.runAsync]) so the [UserInvitation] is
+  /// returned directly; the payload is then shown on the root navigator,
+  /// which stays valid after this dialog pops. Errors are surfaced by the
+  /// panel's error snackbar (registered on the command's `.errors`), so the
+  /// rethrow here is swallowed.
+  Future<void> _submit() async {
     final name = _nameController.text.trim();
-    final key = _keyController.text.trim();
-    if (name.isEmpty || !_isValidKey(key)) {
-      setState(() => _invalidKey = true);
-      return;
+    if (name.isEmpty) return;
+    try {
+      final invitation = await widget.controller.createInvitationCommand.runAsync((participantName: name));
+      if (!mounted || invitation == null) return;
+      await showDialog<void>(
+        context: context,
+        builder: (_) => _InvitationRevealDialog(invitation: invitation),
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop();
+    } catch (_) {
+      // Already surfaced as a snackbar by the panel's error handler.
     }
-    Navigator.of(context).pop();
-    widget.controller.addUserCommand.run((name: name, publicKeyBase64Url: key));
   }
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Add user'),
+      title: const Text('Invite user'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           TextField(
             controller: _nameController,
             autofocus: true,
-            decoration: const InputDecoration(labelText: 'Name', hintText: "Alice's key"),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _keyController,
-            decoration: InputDecoration(
-              labelText: 'Public key (base64url)',
-              hintText: 'Ed25519 identity key',
-              errorText: _invalidKey ? 'A base64url 32-byte Ed25519 key is required' : null,
-            ),
-            style: const TextStyle(fontFamily: 'monospace'),
+            decoration: const InputDecoration(labelText: 'Name', hintText: 'e.g. Alice'),
             onSubmitted: (_) => _submit(),
           ),
           const SizedBox(height: 4),
           Text(
-            'Ask the user for their public key. Their recovery seed never leaves their own device.',
+            'Create an individual invitation and send it to the participant. Joining still requires them to prove their key and your confirmation before they get access.',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
           ),
         ],
       ),
       actions: [
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
-        FilledButton(onPressed: _submit, child: const Text('Add user')),
+        // Always enabled; an empty name is a no-op in [_submit] (the
+        // controller text is not reactive, so gating `onPressed` on it would
+        // leave the button dead until an unrelated rebuild).
+        FilledButton(onPressed: _submit, child: const Text('Invite user')),
+      ],
+    );
+  }
+}
+
+/// A one-time display of a created invitation's payload for out-of-band
+/// delivery to the participant (sync-security-v3 §3.2; the transport is
+/// implementation-defined — copying to the clipboard is offered, no QR is
+/// imposed). The payload is only ever passed in by the caller and never
+/// stored in the widget tree or the controller's state.
+class _InvitationRevealDialog extends StatelessWidget {
+  const _InvitationRevealDialog({required this.invitation});
+
+  final OwnerInvitation invitation;
+
+  @override
+  Widget build(BuildContext context) {
+    final messenger = ScaffoldMessenger.of(context);
+    return AlertDialog(
+      title: const Text('Invitation created'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Send this invitation to ${invitation.participantName}. It alone does not grant access — you confirm their key before they can participate.'),
+          const SizedBox(height: 12),
+          SelectableText(invitation.payload, style: const TextStyle(fontFamily: 'monospace')),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Close')),
+        FilledButton(
+          onPressed: () async {
+            // Copying the invitation to the clipboard is an explicit user
+            // action; the dialog stays open so the user can close it
+            // deliberately.
+            await Clipboard.setData(ClipboardData(text: invitation.payload));
+            messenger.showSnackBar(const SnackBar(content: Text('Invitation copied to clipboard')));
+          },
+          child: const Text('Copy'),
+        ),
       ],
     );
   }
@@ -889,7 +1096,18 @@ class _DeviceRenameDialogState extends State<_DeviceRenameDialog> {
   late final TextEditingController _controller = TextEditingController(text: widget.currentName);
 
   @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_onTextChanged);
+  }
+
+  void _onTextChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void dispose() {
+    _controller.removeListener(_onTextChanged);
     _controller.dispose();
     super.dispose();
   }

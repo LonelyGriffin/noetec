@@ -5,7 +5,7 @@
 **Status: legacy** (existing version-1 contract; unchanged by the documentation move)
 
 > **Archived.** The current accepted contract is
-> [Noetec Markdown page file format v3](../../contracts/page-file-format-v3.md).
+> [Noetec Markdown page file format v3](page-file-format-v3.md).
 > This document is retained for historical reference; it is not the target for
 > new work.
 

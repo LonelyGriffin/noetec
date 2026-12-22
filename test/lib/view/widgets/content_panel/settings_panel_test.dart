@@ -8,11 +8,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:noetec/service/onboarding_service.dart';
-import 'package:noetec/service/user_device_controller.dart';
+import 'package:noetec/systems/user_device_system/user_device_controller.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
 import 'package:noetec/view/widgets/content_panel/settings_panel.dart';
 
 import '../../../../helpers/user_device_harness.dart';
+
+/// Widget suite for storage-independent settings behavior under
+/// sync-security-v3: owner and device management, authorized recovery, and
+/// individual owner-confirmed invitations. Shared contents do not establish an
+/// owner, a bare public key does not authorize participation, and invitation
+/// transport/wording is deliberately outside these assertions.
 
 /// Finds a [TextField] by the label text of its decoration (dialogs reuse the
 /// same widget type, so type-based finders are ambiguous).
@@ -66,9 +72,9 @@ void main() {
     expect(find.text('Users'), findsOneWidget);
     expect(find.text('Devices'), findsOneWidget);
 
-    // The local device. Onboarding labels the registry certificate "First
-    // Laptop" but leaves the local device.json name as "Default Device", so the
-    // "This device" card and the registry tile show different names.
+    // The local device. Onboarding labels the registry record "First
+    // Laptop" but leaves the local device.json name as "Default Device", so
+    // the "This device" card and the registry tile show different names.
     expect(find.text('Default Device'), findsOneWidget);
     expect(find.text('First Laptop'), findsOneWidget);
 
@@ -108,7 +114,7 @@ void main() {
     final (h, _) = await _pumpSettings(tester);
 
     // Initially the local card shows "Default Device" (the registry tile
-    // shows the certificate name "First Laptop").
+    // shows the record name "First Laptop").
     expect(find.text('Default Device'), findsOneWidget);
     expect(find.text('First Laptop'), findsOneWidget);
 
@@ -128,59 +134,111 @@ void main() {
     expect(h.controller.state.value!.device!.name, 'Renamed Laptop');
   });
 
-  testWidgets('owner can open the add-user dialog', (tester) async {
+  testWidgets('device rename dialog updates the Rename button reactively as the name changes', (tester) async {
+    await _pumpSettings(tester);
+    await tester.tap(find.byTooltip('Rename device'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '   ');
+    await tester.pump();
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Rename')).onPressed, isNull);
+
+    await tester.enterText(find.byType(TextField), 'Studio PC');
+    await tester.pump();
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Rename')).onPressed, isNotNull);
+  });
+
+  testWidgets('does not offer enrollment from a bare public key (§3.2)', (tester) async {
     final (h, _) = await _pumpSettings(tester);
     expect(h.controller.isOperatorOwner, isTrue);
 
+    // Open the user action; under sync v3, enrollment is an owner-confirmed
+    // trusted invitation, so no bare-public-key form may appear.
     await tester.tap(find.byTooltip('Add user'));
     await tester.pumpAndSettle();
 
-    // The dialog opened: its title and submit button are both "Add user", and
-    // it has the name + key fields.
-    expect(find.text('Add user'), findsNWidgets(2)); // dialog title + submit button
-    expect(find.byType(TextField), findsNWidgets(2));
+    // sync-security-v3 §3.2: enrollment requires a trusted invitation
+    // confirmed by the owner; a public-key form alone does not authorize
+    // participation. The owner-side action offered instead is the individual
+    // invitation creation (§3.2 step 1).
+    expect(find.text('Public key (base64url)'), findsNothing);
+    expect(find.text('Ed25519 identity key'), findsNothing);
+    expect(find.text('Invite user'), findsWidgets);
+    expect(_textFieldWithLabel('Name'), findsOneWidget);
+  });
 
-    // Dismiss it (Cancel) so the test tears down cleanly.
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(find.text('Add user'), findsNothing);
+  group('invitations (§3.2) —', () {
+    testWidgets('the owner creates an individual invitation for one participant', (tester) async {
+      final (h, _) = await _pumpSettings(tester);
+      expect(h.controller.isOperatorOwner, isTrue);
+
+      await tester.tap(find.byTooltip('Add user'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_textFieldWithLabel('Name'), 'Alice');
+      await tester.tap(find.widgetWithText(FilledButton, 'Invite user'));
+      await tester.pumpAndSettle();
+
+      // The invitation is created and shown for out-of-band delivery to the
+      // participant (the transport is implementation-defined; no QR imposed).
+      expect(find.text('Invitation created'), findsOneWidget);
+      final payload = tester.widget<SelectableText>(find.byType(SelectableText)).data!;
+      expect(payload, isNotEmpty);
+
+      // The invitation alone does not authorize sync participation: no user
+      // record may appear in the registry (§3.2).
+      expect(h.controller.createInvitationCommand.errors.value, isNull);
+      expect(h.controller.state.value!.users!.users, hasLength(1));
+
+      // Close the reveal, then create a second invitation: each invitation
+      // is individual (§3.2 step 1: one participant), so payloads differ.
+      await tester.tap(find.widgetWithText(TextButton, 'Close'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Add user'));
+      await tester.pumpAndSettle();
+      await tester.enterText(_textFieldWithLabel('Name'), 'Bob');
+      await tester.tap(find.widgetWithText(FilledButton, 'Invite user'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Invitation created'), findsOneWidget);
+      final secondPayload = tester.widget<SelectableText>(find.byType(SelectableText)).data!;
+      expect(secondPayload, isNot(equals(payload)), reason: 'each invitation is individual');
+      expect(h.controller.state.value!.users!.users, hasLength(1));
+    });
+
+    testWidgets('creating an invitation is owner-only', (tester) async {
+      final (a, result) = await buildOnboardedHarness();
+      // A fresh device of the owned vault has no identity: the users section
+      // offers no owner actions, so no invitation creation is reachable.
+      final b = await buildFreshDeviceOf(a, result.owner.userId);
+      await _pumpBareSettings(tester, b);
+
+      expect(b.controller.isOperatorOwner, isFalse);
+      expect(find.byTooltip('Add user'), findsNothing);
+
+      // The command itself refuses a non-owner (§3.2 step 1 is an owner
+      // action), even if invoked directly. The command machinery awaits a
+      // zero-duration timer before executing, so the error fires while fake
+      // time is pumped — the swallowing handler must be attached before that.
+      final future = b.controller.createInvitationCommand.runAsync((participantName: 'Alice'));
+      final swallowed = runSwallow(() => future);
+      await settleErrors(b.controller.createInvitationCommand, tester: tester);
+      await swallowed;
+      expect(b.controller.createInvitationCommand.errors.value, isNotNull);
+      expect(b.controller.createInvitationCommand.errors.value!.error, isA<UserDeviceError>());
+    });
   });
 
   group('identity setup —', () {
-    testWidgets('new vault: "Become the owner" creates the identity and reveals the seed once', (tester) async {
-      final h = await _pumpBareSettings(tester);
+    testWidgets('no first-opener "Become the owner" bootstrap is offered (§3.1)', (tester) async {
+      await _pumpBareSettings(tester);
 
-      // The identity section offers setup (no owner yet) — and no restore.
-      expect(find.text('Your identity'), findsOneWidget);
-      expect(find.text('Become the owner'), findsOneWidget);
-      expect(find.text('Restore from recovery seed'), findsNothing);
-
-      // The management sections are present but unmanaged (no identity).
-      expect(find.text('No user registry yet'), findsOneWidget);
-
-      // Set up the owner.
-      await tester.tap(find.text('Become the owner'));
-      await tester.pumpAndSettle();
-      expect(find.text('Become the owner'), findsNWidgets(2)); // section button + dialog title
-      await tester.enterText(_textFieldWithLabel('Your name'), 'Owner');
-      await tester.tap(find.widgetWithText(FilledButton, 'Create'));
-      // The setup dialog closes, the command runs, the seed dialog opens.
-      await tester.pumpAndSettle();
-
-      // The one-time 24-word seed is revealed (and only via this dialog).
-      expect(find.text('Recovery seed'), findsOneWidget);
-      final selectable = tester.widget<SelectableText>(find.byType(SelectableText));
-      expect(selectable.data!.trim().split(RegExp(r'\s+')), hasLength(24));
-      await tester.tap(find.widgetWithText(TextButton, 'Close'));
-      await tester.pumpAndSettle();
-      expect(find.text('Recovery seed'), findsNothing);
-
-      // The identity section is gone; the owner is now listed and the device
-      // registry is populated.
-      expect(find.text('Your identity'), findsNothing);
-      expect(find.text('Owner'), findsOneWidget);
-      expect(find.text('No user registry yet'), findsNothing);
-      expect(h.controller.state.value!.operator?.name, 'Owner');
+      // Under sync v3 the owner is established when the vault is created (§3.1);
+      // a vault without an established owner is not a reachable state, and
+      // shared-folder contents MUST NOT establish one (§2) — so no bootstrap
+      // affordance may exist.
+      // sync-security-v3 §3.1/§2: owner at vault creation; no first-opener
+      // "Become the owner" path.
+      expect(find.text('Become the owner'), findsNothing);
     });
 
     testWidgets('owned vault, fresh device: "Restore from recovery seed" re-joins the owner', (tester) async {

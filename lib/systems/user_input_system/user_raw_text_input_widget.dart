@@ -34,6 +34,20 @@ class _UserRawTextInputWidgetState extends State<UserRawTextInputWidget> with De
   }
 
   @override
+  void didUpdateWidget(covariant UserRawTextInputWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.pageId != widget.pageId) {
+      final keepFocus = _focusNode.hasFocus;
+      _inputService.handleFocusLost(oldWidget.pageId);
+      _closeInputConnectionIfNeeded(oldWidget.pageId);
+      if (keepFocus) {
+        _inputService.syncImeState(widget.pageId);
+        _openInputConnection();
+      }
+    }
+  }
+
+  @override
   void dispose() {
     if (_inputService.onPlatformImeUpdateNeeded == _syncPlatformIme) {
       _inputService.onPlatformImeUpdateNeeded = null;
@@ -119,6 +133,7 @@ class _UserRawTextInputWidgetState extends State<UserRawTextInputWidget> with De
     if (_focusNode.hasFocus) {
       _openInputConnection();
     } else {
+      _inputService.handleFocusLost(widget.pageId);
       _closeInputConnectionIfNeeded();
     }
   }
@@ -137,13 +152,15 @@ class _UserRawTextInputWidgetState extends State<UserRawTextInputWidget> with De
           viewId: view.viewId,
         ),
       );
+      _inputService.setImeConnectionActive(widget.pageId, true);
       final value = _inputService.getImeState(widget.pageId).value;
       _textInputConnection!.setEditingState(value);
       _textInputConnection!.show();
     }
   }
 
-  void _closeInputConnectionIfNeeded() {
+  void _closeInputConnectionIfNeeded([String? pageId]) {
+    _inputService.setImeConnectionActive(pageId ?? widget.pageId, false);
     if (_textInputConnection != null && _textInputConnection!.attached) {
       _textInputConnection!.close();
       _textInputConnection = null;

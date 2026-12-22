@@ -6,83 +6,99 @@
 import 'package:flutter/foundation.dart';
 import 'package:noetec/entity/page/block/block.dart';
 import 'package:noetec/entity/page/selection.dart';
-import 'package:path/path.dart' as p;
 
 class PageEntity {
   final String id;
-  final String relativePath;
   final Map<String, BlockEntity> blocks = {};
   final List<BlockEntity> rootBlocks = [];
   final ValueNotifier<SelectionEntity> selection = ValueNotifier(const NoSelectionEntity());
+  final ValueNotifier<int> structureVersion = ValueNotifier(0);
+  bool _disposed = false;
 
-  PageEntity({required this.id, required this.relativePath});
+  /// The resolved properties of the page root block (`type=page`). `title`
+  /// lives here; the page's identity is its stable block ID.
+  final Map<String, Object?> rootProps;
 
-  String get title => p.basenameWithoutExtension(relativePath);
+  /// Display title from the root block's `title` property.
+  String get title {
+    final title = rootProps['title'];
+    return title is String && title.isNotEmpty ? title : 'untitled';
+  }
+
+  PageEntity({required this.id, Map<String, Object?>? rootProps}) : rootProps = rootProps ?? {};
 
   BlockEntity? getBlockById(String blockId) => blocks[blockId];
+
+  void notifyStructureChanged() {
+    if (_disposed) return;
+    structureVersion.value++;
+  }
 
   void removeBlock(String blockId) {
     final block = blocks[blockId];
     if (block == null) return;
 
+    _detach(block);
+    void removeFromIndex(BlockEntity node) {
+      blocks.remove(node.id);
+      for (final child in node.children) {
+        removeFromIndex(child);
+      }
+    }
+
+    removeFromIndex(block);
+    block.dispose();
+    notifyStructureChanged();
+  }
+
+  void _detach(BlockEntity block) {
     if (block.parentId == null) {
       rootBlocks.remove(block);
     } else {
-      final parent = blocks[block.parentId];
-      if (parent != null) {
-        parent.children.remove(block);
-      }
+      blocks[block.parentId]?.children.remove(block);
     }
-    for (var i = block.children.length - 1; i >= 0; i--) {
-      removeBlock(block.children[i].id);
-    }
-    blocks.remove(blockId);
   }
 
   void addBlock(BlockEntity block, String? afterBlockId) {
-    if (block.parentId == null) {
-      if (afterBlockId == null) {
-        rootBlocks.insert(0, block);
-      } else {
-        final index = rootBlocks.indexWhere((b) => b.id == afterBlockId);
-        if (index != -1) {
-          rootBlocks.insert(index + 1, block);
-        } else {
-          rootBlocks.add(block);
-        }
-      }
+    final siblings = _siblingsFor(block);
+    _detachExisting(block);
+    if (afterBlockId == null) {
+      siblings.insert(0, block);
     } else {
-      final parentBlock = blocks[block.parentId];
-      if (parentBlock == null) {
-        throw ArgumentError('Parent block with id ${block.parentId} does not exist');
-      }
-      if (afterBlockId == null) {
-        parentBlock.children.insert(0, block);
+      final index = siblings.indexWhere((b) => b.id == afterBlockId);
+      if (index != -1) {
+        siblings.insert(index + 1, block);
       } else {
-        final index = parentBlock.children.indexWhere((b) => b.id == afterBlockId);
-        if (index != -1) {
-          parentBlock.children.insert(index + 1, block);
-        } else {
-          parentBlock.children.add(block);
-        }
+        siblings.add(block);
       }
     }
     blocks[block.id] = block;
+    notifyStructureChanged();
   }
 
   void addBlockAt(BlockEntity block, int index) {
-    if (block.parentId == null) {
-      final clamped = index.clamp(0, rootBlocks.length);
-      rootBlocks.insert(clamped, block);
-    } else {
-      final parentBlock = blocks[block.parentId];
-      if (parentBlock == null) {
-        throw ArgumentError('Parent block with id ${block.parentId} does not exist');
-      }
-      final clamped = index.clamp(0, parentBlock.children.length);
-      parentBlock.children.insert(clamped, block);
-    }
+    final siblings = _siblingsFor(block);
+    _detachExisting(block);
+    final clamped = index.clamp(0, siblings.length);
+    siblings.insert(clamped, block);
     blocks[block.id] = block;
+    notifyStructureChanged();
+  }
+
+  void _detachExisting(BlockEntity block) {
+    final existing = blocks[block.id];
+    if (existing != null) {
+      _detach(existing);
+    }
+  }
+
+  List<BlockEntity> _siblingsFor(BlockEntity block) {
+    if (block.parentId == null) return rootBlocks;
+    final parentBlock = blocks[block.parentId];
+    if (parentBlock == null) {
+      throw ArgumentError('Parent block with id ${block.parentId} does not exist');
+    }
+    return parentBlock.children;
   }
 
   List<String> flatBlockIds() {
@@ -101,8 +117,11 @@ class PageEntity {
   }
 
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
     selection.dispose();
-    for (final block in blocks.values) {
+    structureVersion.dispose();
+    for (final block in rootBlocks) {
       block.dispose();
     }
   }

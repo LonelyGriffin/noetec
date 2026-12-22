@@ -17,28 +17,16 @@ class PointerInputHandler {
   }
 
   void handleTextClick(String pageId, String blockId, int segmentIndex, int offset) {
-    _pageSystem.selection.handleClick(blockId, segmentIndex, offset);
+    _pageSystem.selection.handleClick(blockId, segmentIndex, offset, pageId: pageId);
     _ime.syncImeState(pageId);
   }
 
   void handleShiftClick(String pageId, String blockId, int segmentIndex, int offset) {
-    final page = _pageSystem.getActivePage();
+    final page = _pageSystem.openPages[pageId];
     if (page == null) return;
 
-    final selection = page.selection.value;
-
-    CursorPositionInTextBlock anchor;
-    if (selection is SingleCursorSelectionEntity) {
-      final cursor = selection.cursorPos;
-      if (cursor is! CursorPositionInTextBlock) return;
-      anchor = cursor;
-    } else if (selection is RangeSelectionEntity) {
-      final a = selection.anchor;
-      if (a is! CursorPositionInTextBlock) return;
-      anchor = a;
-    } else {
-      return;
-    }
+    final anchor = _textAnchor(page.selection.value);
+    if (anchor == null) return;
 
     _pageSystem.selection.setRangeSelection(
       anchorBlockId: anchor.blockId,
@@ -47,33 +35,22 @@ class PointerInputHandler {
       extentBlockId: blockId,
       extentSegmentIndex: segmentIndex,
       extentOffset: offset,
+      pageId: pageId,
     );
 
     _ime.syncImeState(pageId);
   }
 
   void handleDragStart(String pageId, String blockId, int segmentIndex, int offset) {
-    _pageSystem.selection.handleClick(blockId, segmentIndex, offset);
+    _pageSystem.selection.handleClick(blockId, segmentIndex, offset, pageId: pageId);
   }
 
   void handleDragUpdate(String pageId, String blockId, int segmentIndex, int offset) {
-    final page = _pageSystem.getActivePage();
+    final page = _pageSystem.openPages[pageId];
     if (page == null) return;
 
-    final selection = page.selection.value;
-
-    CursorPositionInTextBlock anchor;
-    if (selection is SingleCursorSelectionEntity) {
-      final cursor = selection.cursorPos;
-      if (cursor is! CursorPositionInTextBlock) return;
-      anchor = cursor;
-    } else if (selection is RangeSelectionEntity) {
-      final a = selection.anchor;
-      if (a is! CursorPositionInTextBlock) return;
-      anchor = a;
-    } else {
-      return;
-    }
+    final anchor = _textAnchor(page.selection.value);
+    if (anchor == null) return;
 
     _pageSystem.selection.setRangeSelection(
       anchorBlockId: anchor.blockId,
@@ -82,6 +59,7 @@ class PointerInputHandler {
       extentBlockId: blockId,
       extentSegmentIndex: segmentIndex,
       extentOffset: offset,
+      pageId: pageId,
     );
   }
 
@@ -89,7 +67,15 @@ class PointerInputHandler {
     _ime.syncImeState(pageId);
   }
 
-  void swapSelectionAnchors() {
-    _pageSystem.selection.swapSelectionAnchors();
+  CursorPositionInTextBlock? _textAnchor(SelectionEntity state) {
+    if (state is SingleCursorSelectionEntity) {
+      final cursor = state.cursorPos;
+      return cursor is CursorPositionInTextBlock ? cursor : null;
+    }
+    if (state is RangeSelectionEntity) {
+      final anchor = state.anchor;
+      return anchor is CursorPositionInTextBlock ? anchor : null;
+    }
+    return null;
   }
 }

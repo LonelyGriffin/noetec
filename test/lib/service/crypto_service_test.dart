@@ -30,7 +30,7 @@ void main() {
   final entropy32 = Uint8List.fromList(List.generate(32, (i) => i));
 
   group('CryptoServiceImpl.deriveIdentityKeyPair —', () {
-    test('derives the Ed25519 seed via HKDF-SHA256 (ADR-0007 §1)', () async {
+    test('derives the Ed25519 seed via HKDF-SHA256 (ADR-0010 vault-scoped user keys)', () async {
       final pair = await service.deriveIdentityKeyPair(entropy32);
 
       final expectedSeed = hkdfSha256Reference(entropy32, utf8.encode('noetec.identity.v1'), utf8.encode('noetec-identity-key'), 32);
@@ -56,21 +56,15 @@ void main() {
       expect(a.privateKeyBase64Url, isNot(b.privateKeyBase64Url));
     });
 
-    test('encodes both keys as base64url (no +, /, or =)', () async {
+    test('encodes both keys as 32-byte base64url (no +, /, or =)', () async {
       final pair = await service.deriveIdentityKeyPair(entropy32);
 
       for (final value in [pair.publicKeyBase64Url, pair.privateKeyBase64Url]) {
+        expect(base64UrlDecode(value), hasLength(32));
         expect(value.contains('+'), isFalse);
         expect(value.contains('/'), isFalse);
         expect(value.contains('='), isFalse);
       }
-    });
-
-    test('public and private keys are 32 bytes', () async {
-      final pair = await service.deriveIdentityKeyPair(entropy32);
-
-      expect(base64UrlDecode(pair.publicKeyBase64Url).length, 32);
-      expect(base64UrlDecode(pair.privateKeyBase64Url).length, 32);
     });
 
     test('rejects entropy that is not 32 bytes', () {
@@ -79,33 +73,33 @@ void main() {
   });
 
   group('CryptoServiceImpl.sign / verify —', () {
-    late String pubKey;
-    late String privKey;
+    late String publicKey;
+    late String privateKey;
 
     setUp(() async {
       final pair = await service.deriveIdentityKeyPair(entropy32);
-      pubKey = pair.publicKeyBase64Url;
-      privKey = pair.privateKeyBase64Url;
+      publicKey = pair.publicKeyBase64Url;
+      privateKey = pair.privateKeyBase64Url;
     });
 
     test('round-trips: sign then verify succeeds', () async {
       final bytes = utf8.encode('hello, world');
-      final sig = await service.sign(privKey, bytes);
+      final sig = await service.sign(privateKey, bytes);
 
-      expect(await service.verify(pubKey, bytes, sig), isTrue, reason: 'a genuine signature must verify under its own key');
+      expect(await service.verify(publicKey, bytes, sig), isTrue, reason: 'a genuine signature must verify under its own key');
     });
 
     test('a tampered input fails verification', () async {
       final bytes = utf8.encode('hello, world');
-      final sig = await service.sign(privKey, bytes);
+      final sig = await service.sign(privateKey, bytes);
 
       final tampered = List<int>.from(bytes)..[0] ^= 0x01;
-      expect(await service.verify(pubKey, tampered, sig), isFalse, reason: 'a signature over a different byte string must not verify');
+      expect(await service.verify(publicKey, tampered, sig), isFalse, reason: 'a signature over a different byte string must not verify');
     });
 
     test('a signature verifies under the correct key only', () async {
       final bytes = utf8.encode('hello, world');
-      final sig = await service.sign(privKey, bytes);
+      final sig = await service.sign(privateKey, bytes);
 
       // A different key (different entropy) must not verify the signature.
       final otherEntropy = List<int>.from(entropy32)..[0] ^= 0xff;
@@ -116,14 +110,14 @@ void main() {
 
     test('rejects a malformed signature (wrong length) with false', () async {
       final bytes = utf8.encode('hello, world');
-      final sig = await service.sign(privKey, bytes);
+      final sig = await service.sign(privateKey, bytes);
       // Chop one base64url char off the signature.
-      expect(await service.verify(pubKey, bytes, sig.substring(0, sig.length - 1)), isFalse);
+      expect(await service.verify(publicKey, bytes, sig.substring(0, sig.length - 1)), isFalse);
     });
 
     test('signature is base64url (no +, /, or =) and 64 bytes', () async {
       final bytes = utf8.encode('hello, world');
-      final sig = await service.sign(privKey, bytes);
+      final sig = await service.sign(privateKey, bytes);
 
       expect(sig.contains('+'), isFalse);
       expect(sig.contains('/'), isFalse);
@@ -133,6 +127,59 @@ void main() {
 
     test('sign throws ArgumentError for a non-32-byte seed', () {
       expect(() => service.sign(base64UrlEncodeNoPad([1, 2, 3]), <int>[1]), throwsArgumentError);
+    });
+  });
+
+  group('vault user key (§2) —', () {
+    /// Entropy a vault-specific user key is derived from, keyed by the vault
+    /// and the participant index (the same recipe
+    /// `security_fixtures.createTestUser` uses), so two vaults never share a key.
+    Uint8List userEntropy(String vaultId, {int index = 0}) {
+      return Uint8List.fromList(crypto.sha256.convert(utf8.encode('noetec-test-user-key:$vaultId:$index')).bytes);
+    }
+
+    test('a signature produced by the user seed verifies under the user public key (§2)', () async {
+      final pair = await service.deriveIdentityKeyPair(userEntropy('vault-0001'));
+      final bytes = utf8.encode('canonical bytes');
+
+      // §2: signatures are 64-byte Ed25519 signatures over the shared
+      // vault-scoped user key.
+      final sig = await service.sign(pair.privateKeyBase64Url, bytes);
+      expect(base64UrlDecode(sig), hasLength(64));
+      expect(await service.verify(pair.publicKeyBase64Url, bytes, sig), isTrue);
+    });
+
+    test('the same entropy in every device of one user yields the same key and the same signatures', () async {
+      final entropy = userEntropy('vault-0001');
+      final bytes = utf8.encode('canonical bytes + documentPath');
+
+      // Two devices of one user: each holds the shared vault-scoped seed,
+      // obtained through an authorized key transfer (§3.3).
+      final device1 = await service.deriveIdentityKeyPair(entropy);
+      final device2 = await service.deriveIdentityKeyPair(Uint8List.fromList(entropy));
+
+      expect(device2.publicKeyBase64Url, device1.publicKeyBase64Url);
+      expect(device2.privateKeyBase64Url, device1.privateKeyBase64Url);
+
+      // §2: the key is shared by the user's devices, so a signature from
+      // either device verifies under the one user public key.
+      final sig1 = await service.sign(device1.privateKeyBase64Url, bytes);
+      final sig2 = await service.sign(device2.privateKeyBase64Url, bytes);
+      expect(sig2, sig1);
+      expect(await service.verify(device1.publicKeyBase64Url, bytes, sig2), isTrue);
+    });
+
+    test('different vaults derive different keys (no key reuse between vaults)', () async {
+      final vaultA = await service.deriveIdentityKeyPair(userEntropy('vault-0001'));
+      final vaultB = await service.deriveIdentityKeyPair(userEntropy('vault-0002'));
+
+      // §2: "Keys MUST NOT be reused between vaults".
+      expect(vaultB.publicKeyBase64Url, isNot(vaultA.publicKeyBase64Url));
+      expect(vaultB.privateKeyBase64Url, isNot(vaultA.privateKeyBase64Url));
+
+      final bytes = utf8.encode('canonical bytes');
+      final sigA = await service.sign(vaultA.privateKeyBase64Url, bytes);
+      expect(await service.verify(vaultB.publicKeyBase64Url, bytes, sigA), isFalse);
     });
   });
 
@@ -164,51 +211,24 @@ void main() {
     });
   });
 
-  group('CryptoServiceImpl.generateDeviceKeyPair — sign→verify round-trip (NOET-28)', () {
-    test('a device key can sign and its public key can verify', () async {
-      final pair = await service.generateDeviceKeyPair();
+  group('CryptoServiceImpl.generateEd25519KeyPair —', () {
+    // §2 says devices have no independent authorization keys ("Devices do not
+    // have independent authorization keys"); a device is a `deviceId` plus a
+    // signed device-registry record. The primitive stays as a generic Ed25519
+    // helper, so its round-trip behavior is still checked here.
+    test('a generated key can sign and verifies only under its own public key', () async {
+      final pair = await service.generateEd25519KeyPair();
+      final other = await service.generateEd25519KeyPair();
 
-      final bytes = utf8.encode('oplog entry signing input');
+      final bytes = utf8.encode('segment seal signing input');
       final sig = await service.sign(pair.privateKeyBase64Url, bytes);
 
-      expect(await service.verify(pair.publicKeyBase64Url, bytes, sig), isTrue, reason: 'a genuine device-key signature must verify under its own public key');
-    });
+      expect(await service.verify(pair.publicKeyBase64Url, bytes, sig), isTrue, reason: 'a genuine signature must verify under its own public key');
+      expect(await service.verify(other.publicKeyBase64Url, bytes, sig), isFalse, reason: 'a signature must not verify under another key');
 
-    test('a device-key signature does not verify under a different key', () async {
-      final pair = await service.generateDeviceKeyPair();
-      final other = await service.generateDeviceKeyPair();
-
-      final bytes = utf8.encode('oplog entry signing input');
-      final sig = await service.sign(pair.privateKeyBase64Url, bytes);
-
-      expect(await service.verify(other.publicKeyBase64Url, bytes, sig), isFalse, reason: 'a signature must not verify under another device key');
-    });
-
-    test('device keys are independent across generations (not derived from the identity seed)', () async {
-      final a = await service.generateDeviceKeyPair();
-      final b = await service.generateDeviceKeyPair();
-      expect(a.publicKeyBase64Url, isNot(b.publicKeyBase64Url));
-    });
-  });
-
-  group('normalizeToBase64Url (docs/archive/contracts/sync-security.md §2.1 encoding migration) —', () {
-    test('re-encodes a legacy padded standard-base64 value to base64url no-pad', () {
-      final bytes = List<int>.generate(32, (i) => (i * 13) % 251);
-      final legacy = base64Encode(Uint8List.fromList(bytes));
-      expect(legacy.contains('='), isTrue, reason: 'precondition: padded legacy form');
-
-      final normalized = normalizeToBase64Url(legacy);
-      expect(normalized.contains('='), isFalse);
-      expect(normalized.contains('+'), isFalse);
-      expect(normalized.contains('/'), isFalse);
-      expect(base64UrlDecode(normalized), bytes);
-      expect(normalized, base64UrlEncodeNoPad(bytes));
-    });
-
-    test('leaves an already-base64url no-pad value unchanged', () {
-      final bytes = List<int>.generate(32, (i) => (i * 7) % 251);
-      final url = base64UrlEncodeNoPad(bytes);
-      expect(normalizeToBase64Url(url), url);
+      // Keys are independent across generations (not derived from a shared seed).
+      final next = await service.generateEd25519KeyPair();
+      expect(next.publicKeyBase64Url, isNot(pair.publicKeyBase64Url));
     });
   });
 }

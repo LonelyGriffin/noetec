@@ -16,48 +16,52 @@ class ClipboardInputHandler {
     _ime = ime;
   }
 
-  void handleSelectAll() {
-    final page = _pageSystem.getActivePage();
+  void handleSelectAll({String? pageId}) {
+    final page = pageId != null ? _pageSystem.openPages[pageId] : _pageSystem.getActivePage();
     if (page == null) return;
 
-    _pageSystem.selection.selectAll();
-
-    final pageId = _pageSystem.activePageId.value;
-    if (pageId != null) {
-      _ime.syncImeState(pageId);
-    }
+    _pageSystem.selection.selectAll(pageId: page.id);
+    _ime.syncImeState(page.id);
   }
 
-  void handleCopy() {
-    final markdown = _pageSystem.clipboard.copy();
-    if (markdown == null) return;
+  void handleCopy({String? pageId}) {
+    final page = pageId != null ? _pageSystem.openPages[pageId] : _pageSystem.getActivePage();
+    if (page == null) return;
 
-    Clipboard.setData(ClipboardData(text: markdown));
+    final text = _pageSystem.clipboard.extractSelectionText(pageId: page.id);
+    if (text == null) return;
+
+    Clipboard.setData(ClipboardData(text: text));
   }
 
-  void handleCut() {
-    final markdown = _pageSystem.clipboard.getCutMarkdown();
-    if (markdown == null) return;
+  void handleCut({String? pageId}) {
+    final page = pageId != null ? _pageSystem.openPages[pageId] : _pageSystem.getActivePage();
+    if (page == null) return;
 
-    Clipboard.setData(ClipboardData(text: markdown));
+    final text = _pageSystem.clipboard.extractSelectionText(pageId: page.id);
+    if (text == null) return;
 
-    _pageSystem.editing.deleteSelection();
+    Clipboard.setData(ClipboardData(text: text));
 
-    final pageId = _pageSystem.activePageId.value;
-    if (pageId != null) {
-      _ime.syncImeState(pageId);
-    }
+    _pageSystem.editing.deleteSelection(pageId: page.id);
+    _ime.syncImeState(page.id);
   }
 
-  void handlePaste() async {
+  Future<void> handlePaste({String? pageId}) async {
+    final page = pageId != null ? _pageSystem.openPages[pageId] : _pageSystem.getActivePage();
+    if (page == null) return;
+
+    // Capture the target before the platform round-trip: the user may switch
+    // pages, move the cursor, or edit while the clipboard read is in flight.
+    final capturedSelection = page.selection.value;
     final data = await Clipboard.getData('text/plain');
-    if (data == null || data.text == null || data.text!.isEmpty) return;
+    final text = data?.text;
+    if (text == null || text.isEmpty) return;
 
-    _pageSystem.clipboard.paste(data.text!);
+    if (!identical(_pageSystem.openPages[page.id], page)) return;
+    if (page.selection.value != capturedSelection) return;
 
-    final pageId = _pageSystem.activePageId.value;
-    if (pageId != null) {
-      _ime.syncImeState(pageId);
-    }
+    _pageSystem.clipboard.paste(text, pageId: page.id, selection: capturedSelection);
+    _ime.syncImeState(page.id);
   }
 }

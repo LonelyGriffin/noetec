@@ -11,7 +11,30 @@ import 'package:noetec/entity/page/selection.dart';
 class TextBlockEntity extends BlockEntity {
   final ListNotifier<TextSegment> segments;
 
-  TextBlockEntity({required super.id, super.parentId, List<TextSegment>? segments}) : segments = ListNotifier(data: segments ?? [const TextSegment(text: '')]);
+  /// Block properties preserved verbatim and re-emitted on save.
+  final Map<String, Object?>? props;
+
+  /// The stable wire block type stored and merged by sync v3 ('paragraph',
+  /// 'task', an unknown remote type, ...). It round-trips what the materialized
+  /// page carried so an unrelated text edit cannot retype a block.
+  final String wireType;
+
+  /// Whether the block carries a present `content` value on the wire. `false`
+  /// represents `content: null`, which is distinct from an empty text segment.
+  /// Editor text edits mark the block as having content again.
+  bool hasContent;
+
+  TextBlockEntity({required super.id, super.parentId, List<TextSegment>? segments, this.props, this.wireType = 'paragraph', this.hasContent = true})
+    : segments = ListNotifier(
+        data: [
+          ...(segments ?? const [TextSegment(text: '')]),
+        ],
+      );
+
+  /// Independent copy of the mutable segment list and [props]; immutable
+  /// segments are shared.
+  TextBlockEntity snapshot() =>
+      TextBlockEntity(id: id, parentId: parentId, segments: segments.toList(), props: props == null ? null : Map.of(props!), wireType: wireType, hasContent: hasContent);
 
   String computeAllSegmentsText() {
     final buffer = StringBuffer();

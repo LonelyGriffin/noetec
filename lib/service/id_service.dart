@@ -11,8 +11,7 @@ abstract interface class IIdService {
   String generateId();
 }
 
-// TODO improve service make id uniq in any situation
-class IdService implements IIdService {
+class IdServiceImpl implements IIdService {
   @override
   String generateId() => _uuid.v4();
 }

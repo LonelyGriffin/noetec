@@ -1,3 +1,7 @@
+// Noetec.
+// Copyright (c) 2026 The Noetec Authors.
+// See the AUTHORS file for the full list of contributors.
+// AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/entity/device/device_identity.dart';
 import 'package:noetec/entity/vault.dart';
@@ -7,16 +11,15 @@ import 'package:noetec/systems/vault/vault_system.dart';
 import '../../helpers/test_fakes.dart';
 
 void main() {
-  group('HlcService —', () {
+  group('HlcServiceImpl —', () {
     late VaultSystem vaultSystem;
     late FakeDeviceService deviceService;
-    late HlcService service;
+    late HlcServiceImpl service;
 
     setUp(() {
-      vaultSystem = createTestVaultSystem(deviceService: FakeDeviceService());
-      deviceService = vaultSystem.currentVault.value == null ? FakeDeviceService() : FakeDeviceService();
+      deviceService = FakeDeviceService();
       vaultSystem = createTestVaultSystem(deviceService: deviceService);
-      service = HlcService(vaultSystem, deviceService);
+      service = HlcServiceImpl(vaultSystem, deviceService);
     });
 
     tearDown(() {
@@ -25,7 +28,7 @@ void main() {
     });
 
     void activateVault() {
-      deviceService.setDevice(DeviceIdentity(uuid: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', name: 'Test', createdAt: DateTime(2026), lastHlc: null, publicKey: null));
+      deviceService.setDevice(DeviceIdentity(uuid: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', name: 'Test', createdAt: DateTime(2026), lastHlc: null));
       vaultSystem.currentVault.value = VaultEntity(id: 'vault-1', name: 'TestVault', rootPath: '/vault', createdAt: DateTime(2026));
     }
 
@@ -37,9 +40,7 @@ void main() {
     });
 
     test('restores lastHlc from device stored key', () {
-      deviceService.setDevice(
-        DeviceIdentity(uuid: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', name: 'Test', createdAt: DateTime(2026), lastHlc: '1705312200000-0001-aabbccdd', publicKey: null),
-      );
+      deviceService.setDevice(DeviceIdentity(uuid: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', name: 'Test', createdAt: DateTime(2026), lastHlc: '1705312200000-0001-aabbccdd'));
       vaultSystem.currentVault.value = VaultEntity(id: 'vault-1', name: 'TestVault', rootPath: '/vault', createdAt: DateTime(2026));
 
       expect(service.lastHlc, isNotNull);
@@ -47,7 +48,7 @@ void main() {
     });
 
     test('ignores corrupt stored key', () {
-      deviceService.setDevice(DeviceIdentity(uuid: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', name: 'Test', createdAt: DateTime(2026), lastHlc: 'corrupt-key', publicKey: null));
+      deviceService.setDevice(DeviceIdentity(uuid: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', name: 'Test', createdAt: DateTime(2026), lastHlc: 'corrupt-key'));
       vaultSystem.currentVault.value = VaultEntity(id: 'vault-1', name: 'TestVault', rootPath: '/vault', createdAt: DateTime(2026));
 
       expect(service.lastHlc, isNull);

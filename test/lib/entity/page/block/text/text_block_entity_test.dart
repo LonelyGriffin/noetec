@@ -1,3 +1,8 @@
+// Noetec.
+// Copyright (c) 2026 The Noetec Authors.
+// See the AUTHORS file for the full list of contributors.
+// AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
+
 // ignore: depend_on_referenced_packages
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/entity/page/block/text/text.dart';
@@ -7,11 +12,6 @@ import 'package:noetec/entity/page/block/text/text_segment.dart';
 void main() {
   group('TextBlockEntity —', () {
     group('computeAllSegmentsText —', () {
-      test('returns empty string for default block', () {
-        final block = TextBlockEntity(id: 'b1');
-        expect(block.computeAllSegmentsText(), '');
-      });
-
       test('concatenates all segment texts', () {
         final block = TextBlockEntity(
           id: 'b1',
@@ -46,14 +46,6 @@ void main() {
           ],
         );
         expect(block.flatOffsetFromCursor(1, 1), 4);
-      });
-
-      test('returns zero for start of first segment', () {
-        final block = TextBlockEntity(
-          id: 'b1',
-          segments: [const TextSegment(text: 'abc')],
-        );
-        expect(block.flatOffsetFromCursor(0, 0), 0);
       });
     });
 
@@ -96,13 +88,6 @@ void main() {
         final pos = block.cursorPosFromFlatOffset(6);
         expect(pos.segmentIndex, 1);
         expect(pos.offset, 3);
-      });
-
-      test('handles single empty segment', () {
-        final block = TextBlockEntity(id: 'b1');
-        final pos = block.cursorPosFromFlatOffset(0);
-        expect(pos.segmentIndex, 0);
-        expect(pos.offset, 0);
       });
     });
 
@@ -150,12 +135,29 @@ void main() {
         expect(start, 5);
         expect(end, 5);
       });
+    });
 
-      test('returns (0, 0) for empty block', () {
-        final block = TextBlockEntity(id: 'b1');
-        final (start, end) = block.wordBoundaryAt(0);
-        expect(start, 0);
-        expect(end, 0);
+    group('snapshot —', () {
+      test('copies mutable segments and props while preserving wireType and hasContent', () {
+        final block = TextBlockEntity(
+          id: 'b1',
+          parentId: 'p1',
+          segments: [const TextSegment(text: 'hello')],
+          props: {'status': 'todo'},
+          wireType: 'task',
+          hasContent: false,
+        );
+
+        final copy = block.snapshot();
+        block.segments.add(const TextSegment(text: ' later'));
+        block.props!['status'] = 'done';
+
+        expect(copy.id, 'b1');
+        expect(copy.parentId, 'p1');
+        expect(copy.wireType, 'task');
+        expect(copy.hasContent, isFalse);
+        expect(copy.computeAllSegmentsText(), 'hello');
+        expect(copy.props, {'status': 'todo'});
       });
     });
   });

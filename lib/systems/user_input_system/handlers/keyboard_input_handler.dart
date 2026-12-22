@@ -3,7 +3,11 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:logging/logging.dart';
 import 'package:noetec/entity/page/block/text/text.dart';
 import 'package:noetec/entity/page/selection.dart';
 import 'package:noetec/systems/page_system/page_system.dart';
@@ -12,20 +16,32 @@ import 'package:noetec/systems/user_input_system/handlers/clipboard_input_handle
 import 'package:noetec/systems/user_input_system/handlers/ime_input_handler.dart';
 
 class KeyboardInputHandler {
+  static final Logger _log = Logger('KeyboardInputHandler');
+
+  final HardwareKeyboard _hardwareKeyboard;
+
   late final PageSystem _pageSystem;
   late final PersistenceSystem _persistence;
   late final ImeInputHandler _ime;
   late final ClipboardInputHandler _clipboard;
 
-  bool _ctrlPressed = false;
-  bool _shiftPressed = false;
-  bool _altPressed = false;
-  bool _metaPressed = false;
+  KeyboardInputHandler({HardwareKeyboard? hardwareKeyboard}) : _hardwareKeyboard = hardwareKeyboard ?? HardwareKeyboard.instance;
 
-  bool get ctrlPressed => _ctrlPressed;
-  bool get shiftPressed => _shiftPressed;
-  bool get altPressed => _altPressed;
-  bool get metaPressed => _metaPressed;
+  Set<LogicalKeyboardKey> get _pressedKeys => _hardwareKeyboard.logicalKeysPressed;
+
+  bool get ctrlPressed => _isControlPressed(_pressedKeys);
+  bool get shiftPressed => _isShiftPressed(_pressedKeys);
+  bool get altPressed => _isAltPressed(_pressedKeys);
+  bool get metaPressed => _isMetaPressed(_pressedKeys);
+
+  static bool _isControlPressed(Set<LogicalKeyboardKey> keys) => keys.contains(LogicalKeyboardKey.controlLeft) || keys.contains(LogicalKeyboardKey.controlRight);
+
+  static bool _isShiftPressed(Set<LogicalKeyboardKey> keys) => keys.contains(LogicalKeyboardKey.shiftLeft) || keys.contains(LogicalKeyboardKey.shiftRight);
+
+  static bool _isAltPressed(Set<LogicalKeyboardKey> keys) =>
+      keys.contains(LogicalKeyboardKey.altLeft) || keys.contains(LogicalKeyboardKey.altRight) || keys.contains(LogicalKeyboardKey.altGraph);
+
+  static bool _isMetaPressed(Set<LogicalKeyboardKey> keys) => keys.contains(LogicalKeyboardKey.metaLeft) || keys.contains(LogicalKeyboardKey.metaRight);
 
   void init(PageSystem pageSystem, PersistenceSystem persistence, ImeInputHandler ime, ClipboardInputHandler clipboard) {
     _pageSystem = pageSystem;
@@ -35,7 +51,6 @@ class KeyboardInputHandler {
   }
 
   void handleKeyEvent(String pageId, KeyDownEvent event) {
-    _updateModifierKeys(event);
     _handleKey(pageId, event);
   }
 
@@ -44,85 +59,90 @@ class KeyboardInputHandler {
   }
 
   void handleKeyUp(KeyUpEvent event) {
-    final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.controlLeft || key == LogicalKeyboardKey.controlRight) {
-      _ctrlPressed = false;
-    } else if (key == LogicalKeyboardKey.shiftLeft || key == LogicalKeyboardKey.shiftRight) {
-      _shiftPressed = false;
-    } else if (key == LogicalKeyboardKey.altLeft || key == LogicalKeyboardKey.altRight) {
-      _altPressed = false;
-    } else if (key == LogicalKeyboardKey.metaLeft || key == LogicalKeyboardKey.metaRight) {
-      _metaPressed = false;
-    }
+    // Modifier state is read directly from HardwareKeyboard, which already
+    // removes released keys (and resets on focus loss) before dispatching.
   }
 
   void _handleKey(String pageId, KeyEvent event) {
     final key = event.logicalKey;
+    final pressed = _pressedKeys;
+    // On Windows/Linux AltGr arrives as Ctrl+AltRight (or LogicalKeyboardKey.altGraph)
+    // and produces printable characters rather than Ctrl shortcuts. On Apple
+    // platforms Ctrl+Option is an ordinary shortcut combination, not AltGr.
+    final isApple = defaultTargetPlatform == TargetPlatform.macOS || defaultTargetPlatform == TargetPlatform.iOS;
+    final isAltGr =
+        pressed.contains(LogicalKeyboardKey.altGraph) || (!isApple && pressed.contains(LogicalKeyboardKey.altRight) && pressed.contains(LogicalKeyboardKey.controlLeft));
+    final hasShift = _isShiftPressed(pressed);
+    final hasShortcutModifier = !isAltGr && (_isControlPressed(pressed) || _isMetaPressed(pressed));
 
-    if (_ctrlPressed || _metaPressed) {
+    if (hasShortcutModifier) {
       if (key == LogicalKeyboardKey.keyS) {
         _handleSave(pageId);
         return;
       }
       if (key == LogicalKeyboardKey.keyA) {
-        _clipboard.handleSelectAll();
+        _clipboard.handleSelectAll(pageId: pageId);
         return;
       }
       if (key == LogicalKeyboardKey.keyC) {
-        _clipboard.handleCopy();
+        _clipboard.handleCopy(pageId: pageId);
         return;
       }
       if (key == LogicalKeyboardKey.keyX) {
-        _clipboard.handleCut();
+        _clipboard.handleCut(pageId: pageId);
         return;
       }
       if (key == LogicalKeyboardKey.keyV) {
-        _clipboard.handlePaste();
+        unawaited(
+          _clipboard.handlePaste(pageId: pageId).catchError((Object error, StackTrace stackTrace) {
+            _log.warning('clipboard paste failed', error, stackTrace);
+          }),
+        );
         return;
       }
     }
 
-    if (!_ctrlPressed && !_metaPressed) {
-      final String? character;
-      if (event is KeyDownEvent) {
-        character = event.character;
-      } else if (event is KeyRepeatEvent) {
-        character = event.character;
-      } else {
-        character = null;
-      }
-      if (character != null && character.isNotEmpty && !_isControlCharacter(character)) {
-        _handleHardwareCharacterInput(character);
+    if (!hasShortcutModifier) {
+      final character = switch (event) {
+        KeyDownEvent(:final character) => character,
+        KeyRepeatEvent(:final character) => character,
+        _ => null,
+      };
+      // When a DeltaTextInputClient connection is attached, the platform IME
+      // already delivers text as TextEditingDeltas; inserting event.character
+      // here as well would duplicate every keystroke.
+      if (!_ime.deltaClientAttached && character != null && character.isNotEmpty && !_isControlCharacter(character)) {
+        _handleHardwareCharacterInput(pageId, character);
         return;
       }
     }
 
     if (key == LogicalKeyboardKey.backspace) {
-      _handleBackspace();
+      _handleBackspace(pageId);
       return;
     }
     if (key == LogicalKeyboardKey.delete) {
-      _handleDelete();
+      _handleDelete(pageId);
       return;
     }
     if (key == LogicalKeyboardKey.enter) {
-      _handleEnter();
+      _handleEnter(pageId);
       return;
     }
     if (key == LogicalKeyboardKey.arrowLeft) {
-      if (_shiftPressed) {
-        _pageSystem.selection.extendSelection(CursorMoveDirection.left);
+      if (hasShift) {
+        _pageSystem.selection.extendSelection(CursorMoveDirection.left, pageId: pageId);
       } else {
-        _pageSystem.selection.moveCursor(CursorMoveDirection.left);
+        _pageSystem.selection.moveCursor(CursorMoveDirection.left, pageId: pageId);
       }
       _ime.syncImeState(pageId);
       return;
     }
     if (key == LogicalKeyboardKey.arrowRight) {
-      if (_shiftPressed) {
-        _pageSystem.selection.extendSelection(CursorMoveDirection.right);
+      if (hasShift) {
+        _pageSystem.selection.extendSelection(CursorMoveDirection.right, pageId: pageId);
       } else {
-        _pageSystem.selection.moveCursor(CursorMoveDirection.right);
+        _pageSystem.selection.moveCursor(CursorMoveDirection.right, pageId: pageId);
       }
       _ime.syncImeState(pageId);
       return;
@@ -130,17 +150,19 @@ class KeyboardInputHandler {
   }
 
   void _handleSave(String pageId) {
-    _persistence.savePage(pageId);
+    unawaited(
+      _persistence.savePage(pageId).catchError((Object error, StackTrace stackTrace) {
+        _log.warning('save of $pageId failed', error, stackTrace);
+      }),
+    );
   }
 
-  void _handleHardwareCharacterInput(String character) {
-    final page = _pageSystem.getActivePage();
+  void _handleHardwareCharacterInput(String pageId, String character) {
+    final page = _pageSystem.openPages[pageId];
     if (page == null) return;
 
-    final selection = page.selection.value;
-
-    if (selection is RangeSelectionEntity) {
-      _pageSystem.editing.deleteSelection();
+    if (page.selection.value is RangeSelectionEntity) {
+      _pageSystem.editing.deleteSelection(pageId: pageId);
     }
 
     final currentSelection = page.selection.value;
@@ -154,20 +176,20 @@ class KeyboardInputHandler {
 
     final flatOffset = block.flatOffsetFromCursor(cursor.segmentIndex, cursor.offset);
 
-    _pageSystem.editing.insertText(flatOffset, character);
+    _pageSystem.editing.insertText(flatOffset, character, pageId: pageId);
 
-    _ime.syncImeState(_pageSystem.activePageId.value!);
+    _ime.syncImeState(pageId);
   }
 
-  void _handleBackspace() {
-    final page = _pageSystem.getActivePage();
+  void _handleBackspace(String pageId) {
+    final page = _pageSystem.openPages[pageId];
     if (page == null) return;
 
     final selection = page.selection.value;
 
     if (selection is RangeSelectionEntity) {
-      _pageSystem.editing.deleteSelection();
-      _ime.syncImeState(_pageSystem.activePageId.value!);
+      _pageSystem.editing.deleteSelection(pageId: pageId);
+      _ime.syncImeState(pageId);
       return;
     }
 
@@ -181,20 +203,20 @@ class KeyboardInputHandler {
 
     final flatOffset = block.flatOffsetFromCursor(cursor.segmentIndex, cursor.offset);
 
-    _pageSystem.editing.deleteTextBack(flatOffset);
+    _pageSystem.editing.deleteTextBack(flatOffset, pageId: pageId);
 
-    _ime.syncImeState(_pageSystem.activePageId.value!);
+    _ime.syncImeState(pageId);
   }
 
-  void _handleDelete() {
-    final page = _pageSystem.getActivePage();
+  void _handleDelete(String pageId) {
+    final page = _pageSystem.openPages[pageId];
     if (page == null) return;
 
     final selection = page.selection.value;
 
     if (selection is RangeSelectionEntity) {
-      _pageSystem.editing.deleteSelection();
-      _ime.syncImeState(_pageSystem.activePageId.value!);
+      _pageSystem.editing.deleteSelection(pageId: pageId);
+      _ime.syncImeState(pageId);
       return;
     }
 
@@ -208,19 +230,19 @@ class KeyboardInputHandler {
 
     final flatOffset = block.flatOffsetFromCursor(cursor.segmentIndex, cursor.offset);
 
-    _pageSystem.editing.deleteTextForward(flatOffset);
+    _pageSystem.editing.deleteTextForward(flatOffset, pageId: pageId);
 
-    _ime.syncImeState(_pageSystem.activePageId.value!);
+    _ime.syncImeState(pageId);
   }
 
-  void _handleEnter() {
-    final page = _pageSystem.getActivePage();
+  void _handleEnter(String pageId) {
+    final page = _pageSystem.openPages[pageId];
     if (page == null) return;
 
     final selection = page.selection.value;
 
     if (selection is RangeSelectionEntity) {
-      _pageSystem.editing.deleteSelection();
+      _pageSystem.editing.deleteSelection(pageId: pageId);
     }
 
     final currentSelection = page.selection.value;
@@ -234,22 +256,9 @@ class KeyboardInputHandler {
 
     final flatOffset = block.flatOffsetFromCursor(cursor.segmentIndex, cursor.offset);
 
-    _pageSystem.editing.splitBlock(flatOffset);
+    _pageSystem.editing.splitBlock(flatOffset, pageId: pageId);
 
-    _ime.syncImeState(_pageSystem.activePageId.value!);
-  }
-
-  void _updateModifierKeys(KeyDownEvent event) {
-    final key = event.logicalKey;
-    if (key == LogicalKeyboardKey.controlLeft || key == LogicalKeyboardKey.controlRight) {
-      _ctrlPressed = true;
-    } else if (key == LogicalKeyboardKey.shiftLeft || key == LogicalKeyboardKey.shiftRight) {
-      _shiftPressed = true;
-    } else if (key == LogicalKeyboardKey.altLeft || key == LogicalKeyboardKey.altRight) {
-      _altPressed = true;
-    } else if (key == LogicalKeyboardKey.metaLeft || key == LogicalKeyboardKey.metaRight) {
-      _metaPressed = true;
-    }
+    _ime.syncImeState(pageId);
   }
 
   static bool _isControlCharacter(String char) {
