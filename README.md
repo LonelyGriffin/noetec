@@ -37,8 +37,6 @@ Noetec is in pre-alpha. You can try the prototype, but it is not ready to be the
 
 Feedback, bug reports, and suggestions are especially valuable at this stage. If the project interests you, try the prototype or follow its development.
 
-[Roadmap](docs/product/ROADMAP.md) · [Support](docs/SUPPORT.md) · [Contributing](docs/CONTRIBUTING.md)
-
 ## Running the prototype
 
 A recent Flutter SDK is required to run Noetec locally:
@@ -52,11 +50,14 @@ Full environment setup is described in the [contributing guide](docs/CONTRIBUTIN
 
 ## Documentation
 
-- [Roadmap](docs/product/ROADMAP.md) — project status and plans.
+The [Noetec workspace](https://github.com/LonelyGriffin/noetec-workspace) is the
+official place for requirements, product planning, and architecture.
+
+- [Roadmap](https://github.com/LonelyGriffin/noetec-workspace/blob/main/docs/product/ROADMAP.md) — project status and plans.
 - [Contributing](docs/CONTRIBUTING.md) — setup, checks, and ways to contribute.
 - [Support](docs/SUPPORT.md) — questions and feedback.
-- [Architecture](docs/architecture.md) — a guide to the project for developers.
-- [All documentation](docs/README.md) — specifications and technical decisions.
+- [Architecture](https://github.com/LonelyGriffin/noetec-workspace/tree/main/docs/architecture/noetec) — a guide to the project for developers.
+- [Documentation index](docs/README.md) — repository guides and workspace links.
 
 ## License
 

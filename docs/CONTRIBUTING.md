@@ -40,15 +40,18 @@ Use the usual GitHub flow:
 5. Address review feedback in the same branch. The repository owner reviews and
    merges PRs.
 
-See [architecture.md](architecture.md) for the code map and
-[docs/README.md](README.md) for requirements and decisions. The same contribution
-workflow applies to human and AI-assisted changes.
+See the [architecture guide](https://github.com/LonelyGriffin/noetec-workspace/tree/main/docs/architecture/noetec)
+for the code map and [docs/README.md](README.md) for the documentation index.
+Requirements and product planning live in the
+[Noetec workspace](https://github.com/LonelyGriffin/noetec-workspace). The same
+contribution workflow applies to human and AI-assisted changes.
 
 ## Project conventions
 
-- The "why" behind each major decision lives in
-  [decisions/](decisions/README.md). Keep these current; archive a replaced
-  decision instead of keeping competing versions in the live catalog.
+- Follow the requirements and architectural rationale in the
+  [Noetec workspace](https://github.com/LonelyGriffin/noetec-workspace). Report
+  a conflict between code and an accepted requirement instead of silently
+  changing either one.
 - Add appropriate tests for new or changed behavior. Unit/widget and non-UI
   scenario tests mirror `lib/` under `test/lib/` and run with `flutter test`.
   UI integration scenarios are grouped by workflow in `integration/` to
@@ -62,6 +65,15 @@ For code changes:
 
 - Run `dart run scripts/lint.dart` and `flutter test`.
 - Run relevant integration tests when the change affects user-facing workflows.
+- For an affected user-facing flow, consult the
+  [residual manual-testing catalog](manual-testing/README.md) and select the
+  applicable cases from [suite A (2 cases) or suite B (8 cases)](manual-testing/suites.md).
+  Run the applicable manual checks when the required environment is available and
+  record the run with the [report template](manual-testing/report-template.md).
+- **Current blockers:** ONB-005 and VLT-003 are `Blocked` pending the dedicated
+  `restoreFromSeed` owner-trust fix. Suite A can pass 2/2; suite B cannot be
+  reported `Passed` while either case remains blocked. Do not relabel them `Not
+  applicable`.
 - Describe any manual checks and anything you could not verify in the PR.
 
 For documentation-only changes, code checks and tests are not required. Instead:
@@ -117,7 +129,8 @@ All commands run from the repo root.
 
 | You want to… | Read |
 |---|---|
-| Know what Noetec is and where it stands | [README.md](../README.md), [ROADMAP.md](product/ROADMAP.md) |
-| Find where a piece of the system lives | [architecture.md](architecture.md) |
+| Know what Noetec is and where it stands | [README.md](../README.md), [ROADMAP.md](https://github.com/LonelyGriffin/noetec-workspace/blob/main/docs/product/ROADMAP.md) |
+| Find where a piece of the system lives | [Architecture](https://github.com/LonelyGriffin/noetec-workspace/tree/main/docs/architecture/noetec) |
 | Find documentation, requirements, and architecture decisions | [docs/README.md](README.md) |
+| Run residual manual checks or report a manual run | [Manual testing](manual-testing/README.md), [suites](manual-testing/suites.md), [report template](manual-testing/report-template.md) |
 | Releasing, versioning, and `CHANGELOG.md` | [release-process.md](release-process.md) |

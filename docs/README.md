@@ -1,36 +1,21 @@
 # Documentation
 
-| Layer | Purpose | Entry point |
-|---|---|---|
-| Behavior specifications | User-visible scenarios and acceptance criteria: what happens | [specs/](specs/README.md) |
-| Technical contracts | Persistent formats, protocols, and compatibility rules | [contracts/](contracts/README.md) |
-| Architecture decisions | Current choices, rationale, and tradeoffs | [decisions/](decisions/README.md) |
-| Product direction | Product goals, future capabilities, and known unresolved work | [product/vision.md](product/vision.md), [roadmap](product/ROADMAP.md), [backlog](product/backlog/README.md) |
-| Manual verification | Reproducible smoke, acceptance, and regression scenarios | [manual-testing/](manual-testing/README.md) |
+The [Noetec workspace](https://github.com/LonelyGriffin/noetec-workspace) is the
+official place for requirements, architecture, and product planning. This
+repository keeps the guides needed to build, test, release, and support the app.
 
-[architecture.md](architecture.md) maps the current code and links to the
-implemented storage model; it is not a substitute for a behavior specification or
-technical contract. [release-process.md](release-process.md) describes the release
-workflow.
+| Layer | Entry point |
+|---|---|
+| Behavior specifications | [Workspace requirements](https://github.com/LonelyGriffin/noetec-workspace/tree/main/openspec/specs) |
+| Formats and protocol rules | [Workspace reference documents](https://github.com/LonelyGriffin/noetec-workspace/tree/main/openspec/reference) |
+| Architecture and engineering conventions | [Noetec architecture](https://github.com/LonelyGriffin/noetec-workspace/tree/main/docs/architecture/noetec) |
+| Product vision, roadmap, and backlog | [Workspace product documentation](https://github.com/LonelyGriffin/noetec-workspace/tree/main/docs/product) |
+| Manual verification | [manual-testing/](manual-testing/README.md) |
+| Releases | [release-process.md](release-process.md) |
 
-Accepted requirements take precedence over code within their stated scope.
-Draft proposals, examples, temporary notes, and product plans do not become
-accepted requirements merely by being placed in `docs/`. Report conflicts and
-resolve them explicitly; do not silently rewrite a contract to match code.
-Implementation coverage is separate from document approval.
-
-Large planning or technical-guide layers remain exceptions. Known unresolved work
-that must stay visible is tracked in [the product backlog](product/backlog/README.md);
-backlog entries do not become accepted requirements merely by being recorded.
-Storage rollouts are explicit planning exceptions: the completed block-centric JSON and
-sync redesign is recorded in [STORAGE_REDESIGN_PLAN.md](../STORAGE_REDESIGN_PLAN.md),
-and the journal-only modular-monolith transition is in
-[JOURNAL_ONLY_ENGINE_PLAN.md](../JOURNAL_ONLY_ENGINE_PLAN.md). Both are
-non-normative implementation guidance, not replacements for ADR, contracts, or
-specifications.
-
-Superseded, rejected, and historical documents are moved to
-[archive/](archive/README.md); they are not current target requirements.
+Accepted requirements govern their stated scope. Report conflicts between code
+and requirements instead of silently rewriting either one. Implementation
+coverage is separate from document approval.
 
 ## Community
 
