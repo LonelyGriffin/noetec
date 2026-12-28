@@ -13,13 +13,12 @@
 |---|---|
 | Date and time zone | |
 | Tester | |
-| Suite / area | A / B / C / individual case file |
+| Suite / area | A / B / individual case file |
 | Commit or working-copy description | |
 | Launch method | `flutter run` / Release / other |
 | OS and version | |
 | Device A | OS, OS profile, device name in Noetec |
 | Device B | OS, OS profile, device name in Noetec / not used |
-| Device C | OS, OS profile, device name in Noetec / not used |
 | Topology | One user / owner + invited user / mixed |
 | `.sync` transport | File manager / `robocopy` / other |
 | Environment notes | |
@@ -80,9 +79,7 @@ fix` — never `Not applicable` and never paste seeds or payloads as "details".
 ## Observations without a defect
 
 Record ambiguous UX, slow operations, and environment differences that do not
-violate the expected result but matter for the next run. Also record here the
-omitted optional step (`ONB-006` step 4 while the `restoreFromSeed` trust-binding
-blocker is open) using the note specified in README.
+violate the expected result but matter for the next run.
 
 ## Completion
 

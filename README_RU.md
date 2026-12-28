@@ -37,8 +37,6 @@ Noetec находится в pre-alpha. Прототип уже можно по�
 
 Сейчас особенно полезны отзывы, сообщения об ошибках и предложения. Если проект вам интересен, попробуйте прототип или следите за его развитием.
 
-[Дорожная карта](docs/product/ROADMAP_RU.md) · [Поддержка](docs/SUPPORT_RU.md) · [Участие в разработке](docs/CONTRIBUTING_RU.md)
-
 ## Запуск прототипа
 
 Для локального запуска потребуется свежий Flutter SDK:
@@ -52,11 +50,14 @@ flutter run
 
 ## Документация
 
-- [Дорожная карта](docs/product/ROADMAP_RU.md) — состояние проекта и планы.
+[Noetec workspace](https://github.com/LonelyGriffin/noetec-workspace) —
+официальное место для требований, продуктового планирования и архитектуры.
+
+- [Дорожная карта](https://github.com/LonelyGriffin/noetec-workspace/blob/main/docs/product/ROADMAP_RU.md) — состояние проекта и планы.
 - [Участие в разработке](docs/CONTRIBUTING_RU.md) — запуск, проверки и вклад в проект.
 - [Поддержка](docs/SUPPORT_RU.md) — вопросы и обратная связь.
-- [Архитектура](docs/architecture.md) — устройство проекта для разработчиков.
-- [Вся документация](docs/README.md) — спецификации и технические решения.
+- [Архитектура](https://github.com/LonelyGriffin/noetec-workspace/tree/main/docs/architecture/noetec) — устройство проекта для разработчиков (на английском).
+- [Индекс документации](docs/README.md) — руководства репозитория и ссылки на workspace (на английском).
 
 ## Лицензия
 

@@ -11,8 +11,7 @@
 > a single `VerifiedStreamReader`, and cached-frontier filtering during sync.
 > Active segments rotate at 1 MiB of covered bytes. Saves follow
 > `outbox + own head → blobs → journal → merge + index → complete` and write no
-> live `pages/` files. Historical checkpoint and JSON-projection measurements
-> are [archived](../../archive/storage-performance-2026-12-15.md).
+> live `pages/` files.
 
 ## How to reproduce
 
@@ -170,7 +169,7 @@ selectively when needed rather than on every startup.
 Cold packing is NOT implemented: there is no measured evidence that it is needed
 (files are text, segments are ≤ 1 MiB, and replay is linear and sub-second).
 
-## Correctness fixes (confirmed by regression tests)
+## Correctness fixes and verification
 
 1. **Coverage gap during partial delivery**: `materialize` with a cached
    position and missing middle segments detects the gap (contiguous floor <
@@ -201,7 +200,8 @@ Cold packing is NOT implemented: there is no measured evidence that it is needed
    on (mtime,size) is limited to sealed segments and CAS blobs; mutable active
    files and `state.json` are always reread — a same-stamp rewrite of a mutable
    file cannot be silently absorbed. The cache benefit for immutable files is
-   preserved.
+   preserved. The immutable-only behavior is implemented, but a dedicated
+   same-stamp mutable-rewrite regression test is not currently present.
 7. **Rounds and warm restart do not read sealed history below the frontier**:
    one cached-frontier filter (`filterSegmentsAtOrAboveFrontier`) is
    shared by warm bind and normal rounds; the head (of either role) and
