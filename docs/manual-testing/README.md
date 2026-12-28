@@ -50,7 +50,7 @@ composition is in [suites.md](suites.md), and results use
 
 Positive `Restore from recovery seed` currently restores identity and device
 registration without establishing the verified local owner trust binding
-([BACKLOG-001](https://github.com/LonelyGriffin/noetec-workspace/blob/main/docs/product/backlog/BACKLOG-001-restore-seed-owner-trust.md)).
+([owner-trust recovery Issue](https://github.com/LonelyGriffin/noetec-workspace/issues/2)).
 Existing positive-restore unit tests do not cover that missing trust binding.
 
 Until the dedicated fix lands:
