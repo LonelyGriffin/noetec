@@ -43,8 +43,12 @@ issue, а действуйте по инструкции из [SECURITY_RU.md](S
 Карта кода находится в [архитектурном руководстве](https://github.com/LonelyGriffin/noetec-workspace/tree/main/docs/architecture/noetec),
 а индекс документации — в [docs/README.md](README.md) (на английском).
 Требования и продуктовое планирование находятся в
-[Noetec workspace](https://github.com/LonelyGriffin/noetec-workspace). Процесс
-одинаков для изменений, сделанных людьми и с помощью ИИ.
+[Noetec workspace](https://github.com/LonelyGriffin/noetec-workspace). Плановые
+задачи и milestones отслеживаются в
+[workspace Issues](https://github.com/LonelyGriffin/noetec-workspace/issues) и
+[Noetec Project](https://github.com/users/LonelyGriffin/projects/1). Сообщения об
+ошибках и предложения могут оставаться в этом репозитории — они разбираются в том
+же Project. Процесс одинаков для изменений, сделанных людьми и с помощью ИИ.
 
 ## Соглашения проекта
 

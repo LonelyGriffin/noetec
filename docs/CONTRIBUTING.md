@@ -43,8 +43,12 @@ Use the usual GitHub flow:
 See the [architecture guide](https://github.com/LonelyGriffin/noetec-workspace/tree/main/docs/architecture/noetec)
 for the code map and [docs/README.md](README.md) for the documentation index.
 Requirements and product planning live in the
-[Noetec workspace](https://github.com/LonelyGriffin/noetec-workspace). The same
-contribution workflow applies to human and AI-assisted changes.
+[Noetec workspace](https://github.com/LonelyGriffin/noetec-workspace). Planned
+work and milestones are tracked in
+[workspace Issues](https://github.com/LonelyGriffin/noetec-workspace/issues) and
+the [Noetec Project](https://github.com/users/LonelyGriffin/projects/1). Bug
+reports and proposals can stay in this repository; they are triaged in the same
+Project. The same contribution workflow applies to human and AI-assisted changes.
 
 ## Project conventions
 
