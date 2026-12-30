@@ -76,7 +76,7 @@ content. This case retains file-level and seed-stability checks.
 **Preconditions:** Completed IDN-006. Alice's user and device are active, and
 `alice-page` with `alice-edit` exists on A and B. The rules for `.sync`
 registries and streams are defined by
-[sync security v3](https://github.com/LonelyGriffin/noetec-workspace/blob/main/openspec/reference/sync-security-v3.md)
+[sync security v3](https://github.com/LonelyGriffin/noetec-dev/blob/main/openspec/reference/sync-security-v3.md)
 §5, §7, and §9.
 
 | Step | Action | Expected result |

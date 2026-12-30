@@ -1,15 +1,15 @@
 # Documentation
 
-The [Noetec workspace](https://github.com/LonelyGriffin/noetec-workspace) is the
-official place for requirements, architecture, and product planning. This
+The [Noetec development repository](https://github.com/LonelyGriffin/noetec-dev)
+is the official place for requirements, architecture, and product planning. This
 repository keeps the guides needed to build, test, release, and support the app.
 
 | Layer | Entry point |
 |---|---|
-| Behavior specifications | [Workspace requirements](https://github.com/LonelyGriffin/noetec-workspace/tree/main/openspec/specs) |
-| Formats and protocol rules | [Workspace reference documents](https://github.com/LonelyGriffin/noetec-workspace/tree/main/openspec/reference) |
-| Architecture and engineering conventions | [Noetec architecture](https://github.com/LonelyGriffin/noetec-workspace/tree/main/docs/architecture/noetec) |
-| Product vision, roadmap, and backlog | [Workspace product documentation](https://github.com/LonelyGriffin/noetec-workspace/tree/main/docs/product) |
+| Behavior specifications | [Requirements](https://github.com/LonelyGriffin/noetec-dev/tree/main/openspec/specs) |
+| Formats and protocol rules | [Reference documents](https://github.com/LonelyGriffin/noetec-dev/tree/main/openspec/reference) |
+| Architecture and engineering conventions | [Noetec architecture](https://github.com/LonelyGriffin/noetec-dev/tree/main/docs/architecture/noetec) |
+| Product vision, roadmap, and backlog | [Product documentation](https://github.com/LonelyGriffin/noetec-dev/tree/main/docs/product) |
 | Manual verification | [manual-testing/](manual-testing/README.md) |
 | Releases | [release-process.md](release-process.md) |
 

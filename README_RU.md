@@ -50,15 +50,15 @@ flutter run
 
 ## Документация
 
-[Noetec workspace](https://github.com/LonelyGriffin/noetec-workspace) —
+[Репозиторий разработки Noetec](https://github.com/LonelyGriffin/noetec-dev) —
 официальное место для требований, продуктового планирования и архитектуры.
 
-- [Дорожная карта](https://github.com/LonelyGriffin/noetec-workspace/blob/main/docs/product/ROADMAP_RU.md) — направление проекта и цели этапов.
+- [Дорожная карта](https://github.com/LonelyGriffin/noetec-dev/blob/main/docs/product/ROADMAP_RU.md) — направление проекта и цели этапов.
 - [Noetec Project](https://github.com/users/LonelyGriffin/projects/1) — актуальные приоритеты и статусы задач.
 - [Участие в разработке](docs/CONTRIBUTING_RU.md) — запуск, проверки и вклад в проект.
 - [Поддержка](docs/SUPPORT_RU.md) — вопросы и обратная связь.
-- [Архитектура](https://github.com/LonelyGriffin/noetec-workspace/tree/main/docs/architecture/noetec) — устройство проекта для разработчиков (на английском).
-- [Индекс документации](docs/README.md) — руководства репозитория и ссылки на workspace (на английском).
+- [Архитектура](https://github.com/LonelyGriffin/noetec-dev/tree/main/docs/architecture/noetec) — устройство проекта для разработчиков (на английском).
+- [Индекс документации](docs/README.md) — руководства репозитория и ссылки на репозиторий разработки (на английском).
 
 ## Лицензия
 
