@@ -42,7 +42,7 @@ class DeviceServiceImpl implements IDeviceService {
   String? _currentDevicePath;
   Future<void> _mutationChain = Future.value();
 
-  /// Devices have no independent authorization keys (sync-security-v3 §2):
+  /// Devices have no independent authorization keys (openspec/reference/sync-security-v3.md §2):
   /// `ensureDevice` neither generates a key pair nor stores device key
   /// material, so the service needs only the filesystem and the id generator.
   DeviceServiceImpl(this._fileSystem, this._idService);

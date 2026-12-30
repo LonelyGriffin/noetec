@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Strict reader and deterministic writer for sync v3 transaction envelopes
-// (docs/contracts/sync-transactions-v3.md §2–§3). The codec delegates to the
+// (openspec/reference/sync-transactions-v3.md §2–§3). The codec delegates to the
 // shared strict JSON primitives so signing inputs and stored payloads use one
 // escaping profile and one number model. Unknown optional
 // members are retained verbatim; unknown required semantics (change kinds,

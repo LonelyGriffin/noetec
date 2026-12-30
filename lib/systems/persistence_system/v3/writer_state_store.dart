@@ -60,7 +60,7 @@ class WriterStateForkException extends WriterStateException {
   WriterStateForkException(super.message);
 }
 
-/// Recovery stage of one outboxed publication (sync-transactions-v3.md §12).
+/// Recovery stage of one outboxed publication (openspec/reference/sync-transactions-v3.md §12).
 /// `recorded` is the initial durable state; `complete` removes the outbox row.
 enum PublicationStage {
   recorded('recorded'),
@@ -585,7 +585,7 @@ final class WriterStateStore {
   /// Replaces the WAL of one unsaved editing branch atomically. The record
   /// carries the original base versions, the current editor state,
   /// deletedProps, staged deletes, and every created block ID, so replay after
-  /// a restart is deterministic (ADR-0015, sync-transactions-v3.md §12).
+  /// a restart is deterministic (decisions-rationale.md §Local writer state and rebuildable index, openspec/reference/sync-transactions-v3.md §12).
   void saveBranch(BranchWalRecord record) {
     _requireId(record.branchId, 'branchId');
     final basePayloads = [for (final base in record.base) _branchCodec.encodeBaseBlock(base)];

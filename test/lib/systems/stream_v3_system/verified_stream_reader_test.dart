@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Critical-path tests for the SINGLE VerifiedStreamReader
-// (docs/contracts/sync-transactions-v3.md §9–§11): baseline bootstrap,
+// (openspec/reference/sync-transactions-v3.md §9–§11): baseline bootstrap,
 // contiguous continuations, stale deliveries, duplicates, missing middle
 // gaps, same-seq forks, active growth, sealed spanning finalization,
 // rotation twins, and the active→sealed role change — ONE algorithm shared

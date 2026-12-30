@@ -3,8 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Merge-state → index snapshot (ADR-0015,
-// docs/decisions/0015-local-sqlite-index.md). A pure, synchronous
+// Merge-state → index snapshot (decisions-rationale.md §Local writer state and rebuildable index). A pure, synchronous
 // projection of one merge-state into the replaceable rows of
 // `.noetec/cache/index.sqlite`: the LIVE DISPLAYED block state (never a
 // materialization of query results into the tree), stable IDs, structural
@@ -140,14 +139,14 @@ final class MergeStateIndexer {
         // versions live in the conflicts row.
         properties.add(IndexProperty(blockId: blockId, key: key, value: null, version: null, conflicted: true, deleted: false));
       }
-      // Reference-typed property → a typed occurrence (ADR-0011), only when it
+      // Reference-typed property → a typed occurrence (decisions-rationale.md §Block-centric vault and stable identities), only when it
       // holds a single displayed block ID and the SOURCE is part of the
       // displayed tree (retired/isolated blocks never produce refs).
       final resolved = properties.last;
       if (!retired && !isolated && !resolved.conflicted && !resolved.deleted && state.schemas.isReferenceProperty(key) && resolved.value is String) {
         references.add(IndexReference(sourceBlockId: blockId, target: resolved.value as String, kind: 'property-ref', ordinal: references.length));
       }
-      // View-scoped placements (ADR-0011): props.viewPlacement:<viewId>.
+      // View-scoped placements (decisions-rationale.md §Block-centric vault and stable identities): props.viewPlacement:<viewId>.
       // Only displayed blocks carry view state, like references.
       if (!retired && !isolated && !resolved.conflicted && !resolved.deleted && key.startsWith(viewPlacementPropPrefix) && resolved.value is Map<String, Object?>) {
         viewPlacements.add(IndexViewPlacement(viewId: key.substring(viewPlacementPropPrefix.length), blockId: blockId, dataJson: _encode(resolved.value)));

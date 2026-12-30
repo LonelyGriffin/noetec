@@ -4,8 +4,8 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Critical-path integration: real two-folder sync through
-// FileSyncTransport (docs/contracts/sync-transactions-v3.md §10, §14;
-// spec 03). Covers the good path in both directions, live active growth,
+// FileSyncTransport (openspec/reference/sync-transactions-v3.md §10, §14;
+// openspec/specs/saved-synchronization/spec.md). Covers the good path in both directions, live active growth,
 // stale rollback (fork suspension without regression), torn/partial
 // delivery, missing middle segments, unauthorized streams, tampered seals,
 // segment rotation and cached-head reads, drift warnings, and canonical

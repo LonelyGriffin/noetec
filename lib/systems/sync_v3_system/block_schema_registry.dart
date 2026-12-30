@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Property schemas and merge policies for sync v3
-// (docs/contracts/sync-transactions-v3.md §6).
+// (openspec/reference/sync-transactions-v3.md §6).
 // Every built-in property schema declares exactly one policy; user-defined
 // properties without a specialized schema use `conflict`. LWW is reserved for
 // explicitly defined technical fields: a writer cannot declare `lww` for a

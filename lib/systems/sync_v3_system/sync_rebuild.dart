@@ -3,8 +3,8 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// State rebuild from the shared journal (docs/contracts/sync-transactions-v3.md
-// §10–§12, ADR-0015, ADR-0016): merge-state and cached verification positions
+// State rebuild from the shared journal (openspec/reference/sync-transactions-v3.md
+// §10–§12, decisions-rationale.md §Local writer state and rebuildable index, decisions-rationale.md §Journal-only storage and modular monolith): merge-state and cached verification positions
 // are fully rebuildable from verified segments. This module never touches
 // `.noetec/state.sqlite` (irreplaceable writer state: own seq/head, durable
 // outbox, WAL of unsaved branches), and performs no deletions anywhere.

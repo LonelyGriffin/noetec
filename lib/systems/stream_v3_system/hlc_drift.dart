@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// HLC clock-integrity drift warning (docs/contracts/sync-security-v3.md
+// HLC clock-integrity drift warning (openspec/reference/sync-security-v3.md
 // §9.1): a transaction whose HLC physical time
 // exceeds the reader's wall clock plus a threshold is reported as a drift
 // warning. The record and its affected content remain visible and are

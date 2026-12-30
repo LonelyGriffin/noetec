@@ -3,19 +3,19 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Vault-wide sync v3 identities (docs/contracts/sync-transactions-v3.md §2):
+// Vault-wide sync v3 identities (openspec/reference/sync-transactions-v3.md §2):
 // a stream ID is the canonical `<userId>--<deviceId>` pair, a transaction ID
 // is `(streamId, seq)`, and a value version is `(transactionId, changeIndex)`.
 // Each identity has exactly one canonical string form used on the wire.
 
 /// Thrown when an identity string is malformed
-/// (docs/contracts/sync-transactions-v3.md §2, §3).
+/// (openspec/reference/sync-transactions-v3.md §2, §3).
 class SyncIdentityException extends FormatException {
   SyncIdentityException(super.message, [super.source, super.offset]);
 }
 
 /// The canonical pair `<userId>--<deviceId>` identifying one writer stream.
-/// Both parts are canonical lowercase UUIDs (sync-security-v3 §2) — the
+/// Both parts are canonical lowercase UUIDs (openspec/reference/sync-security-v3.md §2) — the
 /// single accepted wire and path form, so the stream string is injective
 /// and always safe as a file/directory name.
 final class StreamId implements Comparable<StreamId> {

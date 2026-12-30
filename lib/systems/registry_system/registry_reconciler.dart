@@ -57,7 +57,7 @@ final class RegistryMergeResult<T extends RegistryRecord> {
 
   /// The merged records (one per unique key, deterministic sorted order).
   /// Tombstoned records are kept — `removedAt` is part of the state
-  /// (sync-security-v3 §5, §7).
+  /// (openspec/reference/sync-security-v3.md §5, §7).
   final List<T> merged;
 
   /// The decisions for records where two or more sides changed the record
@@ -67,7 +67,7 @@ final class RegistryMergeResult<T extends RegistryRecord> {
 }
 
 /// N-way, last-write-wins **per record** registry merge
-/// (docs/contracts/sync-security-v3.md §7).
+/// (openspec/reference/sync-security-v3.md §7).
 ///
 /// Given the base (common ancestor, or the last known-good revision) and the
 /// candidate sides, each record (keyed by `userId`/`deviceId`) resolves to

@@ -352,7 +352,7 @@ class PageEditingSubsystem {
   void _mergeBlocks(PageEntity page, TextBlockEntity leftBlock, TextBlockEntity rightBlock) {
     // Container merging does not implicitly merge child paragraphs, and
     // retiring a block with properties requires an explicit resolution
-    // (02-page-editing-and-saving.spec §Block operations).
+    // (openspec/reference/block-operations.md).
     if (leftBlock.parentId != rightBlock.parentId || leftBlock.wireType != rightBlock.wireType || leftBlock.children.isNotEmpty || rightBlock.children.isNotEmpty) {
       return;
     }

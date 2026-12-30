@@ -10,7 +10,7 @@ import 'package:cryptography/cryptography.dart';
 
 /// Encodes [bytes] as base64url (RFC 4648 §5) **without** `=` padding.
 ///
-/// docs/contracts/sync-security-v3.md §2: public keys and signatures are
+/// openspec/reference/sync-security-v3.md §2: public keys and signatures are
 /// base64url with no padding.
 String base64UrlEncodeNoPad(List<int> bytes) => base64Url.encode(Uint8List.fromList(bytes)).replaceAll('=', '');
 
@@ -18,7 +18,7 @@ String base64UrlEncodeNoPad(List<int> bytes) => base64Url.encode(Uint8List.fromL
 ///
 /// Accepts both base64url (RFC 4648 §5, `-`/`_`, with or without `=` padding)
 /// and standard base64 (RFC 4648 §4, `+`/`/`, `=` padding) so legacy padded
-/// values can still be read (docs/contracts/sync-security-v3.md §2). Throws
+/// values can still be read (openspec/reference/sync-security-v3.md §2). Throws
 /// [FormatException] if the input is not valid base64.
 List<int> base64UrlDecode(String value) {
   final normalized = value.trim().replaceAll('-', '+').replaceAll('_', '/');
@@ -30,7 +30,7 @@ List<int> base64UrlDecode(String value) {
 /// A derived Ed25519 identity key pair.
 ///
 /// [publicKeyBase64Url] is base64url (RFC 4648 §5, no padding) — the form
-/// required by docs/contracts/sync-security-v3.md §2. [privateKeyBase64Url] is
+/// required by openspec/reference/sync-security-v3.md §2. [privateKeyBase64Url] is
 /// the 32-byte Ed25519 secret seed, base64url, and must be kept only in secure
 /// storage.
 final class IdentityKeyPair {
@@ -46,7 +46,7 @@ abstract interface class ICryptoService {
   Future<({String publicKeyBase64Url, String privateKeyBase64Url})> generateEd25519KeyPair();
 
   /// Derives the Ed25519 identity key pair deterministically from a 32-byte
-  /// entropy seed (ADR-0007 §1).
+  /// entropy seed (decisions-rationale.md §Vault-scoped user keys and signed device registries).
   ///
   /// HKDF-SHA256 (RFC 5869) with `salt = "noetec.identity.v1"` and
   /// `info = "noetec-identity-key"` produces the 32-byte Ed25519 seed; the

@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Durable WAL record of one unsaved editing branch in writer state
-// (ADR-0015, docs/contracts/sync-transactions-v3.md §12).
+// (decisions-rationale.md §Local writer state and rebuildable index, openspec/reference/sync-transactions-v3.md §12).
 // Immutable and order-stable so canonical serialization
 // (branch_wal_codec.dart) is byte-deterministic: created block IDs, original
 // base versions, deletedProps, and staged deletes are all part of the record,

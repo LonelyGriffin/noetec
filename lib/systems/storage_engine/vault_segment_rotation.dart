@@ -15,8 +15,8 @@ import 'package:noetec/systems/sync_v3_system/outbox_segment_publisher.dart';
 import 'package:noetec/systems/sync_v3_system/sync_discovery.dart';
 import 'package:path/path.dart' as p;
 
-/// Local segment rotation and interrupted-rotation recovery (ADR-0016,
-/// sync-transactions-v3.md §8–§9). Rotation is local performance policy,
+/// Local segment rotation and interrupted-rotation recovery (decisions-rationale.md §Journal-only storage and modular monolith,
+/// openspec/reference/sync-transactions-v3.md §8–§9). Rotation is local performance policy,
 /// never part of the sync wire contract.
 final class VaultSegmentRotator {
   VaultSegmentRotator({

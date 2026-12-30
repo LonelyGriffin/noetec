@@ -13,7 +13,7 @@ import 'per_vault_lock.dart';
 
 /// The trust-store identifier of the vault owner key.
 ///
-/// The owner key is the vault trust root (docs/contracts/sync-security-v3.md
+/// The owner key is the vault trust root (openspec/reference/sync-security-v3.md
 /// §2): it is established locally at vault creation or through a trusted
 /// invitation when a user joins, and it is vault-scoped local state that
 /// MUST NOT be synced.
@@ -32,7 +32,7 @@ final class TrustUntrusted extends TrustDecision {
 }
 
 /// The observed [key] equals the stored key: the key verifies normally
-/// (sync-security-v3 §2, §5).
+/// (openspec/reference/sync-security-v3.md §2, §5).
 final class TrustVerified extends TrustDecision {
   const TrustVerified({required this.key});
 
@@ -43,7 +43,7 @@ final class TrustVerified extends TrustDecision {
 /// observed (file-replacement attack, or a device/user that lost its key).
 /// The stored key stays authoritative, the mismatch MUST be reported to the
 /// user with both keys, and only [ITrustStore.confirmKey] may adopt
-/// [observedKey] (sync-security-v3 §2, §9).
+/// [observedKey] (openspec/reference/sync-security-v3.md §2, §9).
 final class TrustSubstituted extends TrustDecision {
   const TrustSubstituted({required this.storedKey, required this.observedKey});
 
@@ -68,17 +68,17 @@ abstract interface class ITrustStore {
 
   /// Establishes [publicKeyBase64Url] as the trusted key for [identifier]
   /// when no key is pinned yet — the trusted-invitation binding
-  /// (sync-security-v3 §2, §3.2 step 2: the participant establishes the
+  /// (openspec/reference/sync-security-v3.md §2, §3.2 step 2: the participant establishes the
   /// vault/owner binding locally, NOT from sync contents).
   ///
   /// Idempotent when the same key is already pinned. Throws [StateError]
   /// when a *different* key is already pinned: key substitution keeps the
   /// stored key authoritative and requires an explicit [confirmKey]
-  /// (sync-security-v3 §2).
+  /// (openspec/reference/sync-security-v3.md §2).
   Future<void> establishKey(String vaultRootPath, String identifier, String publicKeyBase64Url);
 
   /// Adopts [publicKeyBase64Url] as the trusted key for [identifier] after
-  /// the user confirmed a key substitution (sync-security-v3 §2).
+  /// the user confirmed a key substitution (openspec/reference/sync-security-v3.md §2).
   ///
   /// Throws [ArgumentError] if [identifier] was never pinned.
   Future<void> confirmKey(String vaultRootPath, String identifier, String publicKeyBase64Url);
@@ -107,7 +107,7 @@ class TrustStoreImpl implements ITrustStore {
   final PerVaultLock _lock = PerVaultLock();
 
   /// `.noetec/trusted_keys.json` — deliberately outside the syncable
-  /// `.sync/` area (sync-security-v3 §2).
+  /// `.sync/` area (openspec/reference/sync-security-v3.md §2).
   String _storePath(String vaultRootPath) => p.join(vaultRootPath, '.noetec', 'trusted_keys.json');
 
   @override

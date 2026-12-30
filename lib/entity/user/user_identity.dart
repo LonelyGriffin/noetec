@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-/// Local, non-synced user identity (ADR-0010, sync-security-v3 §2, §5).
+/// Local, non-synced user identity (decisions-rationale.md §Vault-scoped user keys and signed device registries, openspec/reference/sync-security-v3.md §2, §5).
 ///
 /// The identity is an Ed25519 key pair derived deterministically from a 32-byte
 /// entropy seed (backed up as a BIP39 mnemonic) and is **vault-scoped**: one

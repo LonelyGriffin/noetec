@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Deterministic WAL round-trip of unsaved editing branches through writer
-// state (ADR-0015): original save-base versions (BlockSaveBase.fieldBaseVersions),
+// state (decisions-rationale.md §Local writer state and rebuildable index): original save-base versions (BlockSaveBase.fieldBaseVersions),
 // BlockSaveState values with deletedProps, staged per-block deletes, and every
 // created block ID must survive a save → restart → load cycle, and a restored
 // branch must build the same save transaction as the original.

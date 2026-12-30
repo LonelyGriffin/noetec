@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// HLC drift warnings (docs/contracts/sync-security-v3.md §9.1): excessive
+// HLC drift warnings (openspec/reference/sync-security-v3.md §9.1): excessive
 // future timestamps are reported but never change application, merge-state,
 // or head state; the own stream is exempt.
 

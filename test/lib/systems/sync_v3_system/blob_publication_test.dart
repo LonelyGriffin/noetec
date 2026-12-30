@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Publication order for attachments (docs/contracts/sync-transactions-v3.md
+// Publication order for attachments (openspec/reference/sync-transactions-v3.md
 // §12): required blob objects are published before the referencing transaction
 // enters the journal; when any blob fails, the failure carries the full
 // unpublished set so the journal step never runs.

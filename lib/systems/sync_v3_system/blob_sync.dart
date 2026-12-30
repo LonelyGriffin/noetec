@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Blob delivery across a sync transport (docs/contracts/content-addressed-blobs-v1.md
+// Blob delivery across a sync transport (openspec/reference/content-addressed-blobs-v1.md
 // §4–§5): a signed transaction may arrive before its referenced object. That
 // is a waiting state, never a signature failure — the transaction applies and
 // the reference stays pending until the object verifies. Delivery is streamed;

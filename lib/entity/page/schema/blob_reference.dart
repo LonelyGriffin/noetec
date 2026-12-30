@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Typed reference to a content-addressed blob object
-// (docs/contracts/content-addressed-blobs-v1.md §1, §3). The reference is
+// (openspec/reference/content-addressed-blobs-v1.md §1, §3). The reference is
 // part of the shared block/inline schema, so materialized pages and sync
 // payloads carry the same shape. The logical identity is the ordered
 // pair (algorithm, hash); original filename, MIME, and every other

@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // The sync v3 pipeline: one ordinary synchronization round
-// (docs/contracts/sync-transactions-v3.md §10–§11, sync-security-v3 §9).
+// (openspec/reference/sync-transactions-v3.md §10–§11, openspec/reference/sync-security-v3.md §9).
 // The round exchanges stream heads with
 // one peer through a [SyncTransport], transfers the missing segment files,
 // verifies every byte before it influences anything (segments: §9.2), and
@@ -37,7 +37,7 @@ import 'package:noetec/systems/sync_v3_system/sync_discovery.dart';
 import 'package:noetec/systems/sync_v3_system/sync_transport.dart';
 
 /// One failure of a sync round, reported with its source and reason
-/// (sync-security-v3 §9). Failures never change merge-state or verified
+/// (openspec/reference/sync-security-v3.md §9). Failures never change merge-state or verified
 /// positions.
 final class SyncFailure {
   SyncFailure({required this.source, required this.reason});

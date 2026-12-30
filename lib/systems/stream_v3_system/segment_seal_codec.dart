@@ -4,8 +4,8 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Segment seal line codec and Ed25519 signing/verification
-// (docs/contracts/sync-transactions-v3.md §8–§9,
-// docs/contracts/sync-security-v3.md §4.2).
+// (openspec/reference/sync-transactions-v3.md §8–§9,
+// openspec/reference/sync-security-v3.md §4.2).
 //
 // Stored seal line: the shared canonical JSON codec (service/canonical_json.dart)
 // — the same escaping and number model as the rest of the file (§8). The seal

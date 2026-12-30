@@ -36,7 +36,7 @@ class InlineValue {
   factory InlineValue.ref(String target) => InlineValue('ref', {'target': target});
 
   /// Blob-backed media: a typed reference to one content-addressed object
-  /// (docs/contracts/content-addressed-blobs-v1.md). Media keeps its `blob`
+  /// (openspec/reference/content-addressed-blobs-v1.md). Media keeps its `blob`
   /// type and never degrades to plain text; authorship of the reference is
   /// bound by the signed transaction that carries it, not by the hash.
   /// [extra] may add unknown members but MUST NOT redeclare a reference

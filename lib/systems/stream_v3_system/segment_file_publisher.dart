@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// dart:io implementation of [SegmentPublisher] (sync-transactions-v3.md §9.1).
+// dart:io implementation of [SegmentPublisher] (openspec/reference/sync-transactions-v3.md §9.1).
 // Segment bytes are written to a flushed temp file in the target's own
 // directory (same filesystem) and atomically renamed over the target (POSIX
 // rename(2), Windows MoveFileExW with replace). There is NO swap/delete

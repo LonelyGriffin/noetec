@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Critical-path tests for the v3 writer state `.noetec/state.sqlite`
-// (ADR-0015, docs/contracts/sync-transactions-v3.md §10, §12). These run
+// (decisions-rationale.md §Local writer state and rebuildable index, openspec/reference/sync-transactions-v3.md §10, §12). These run
 // against a real SQLite database on a real filesystem: restart durability,
 // outbox/head atomicity and idempotent retry, recovery between publication
 // stages, and the lost-database semantics that force a new device identity.

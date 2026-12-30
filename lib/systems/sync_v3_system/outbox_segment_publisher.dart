@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Owner side of the sync v3 journal (docs/contracts/sync-transactions-v3.md
+// Owner side of the sync v3 journal (openspec/reference/sync-transactions-v3.md
 // §8–§9, §12 step 3). Appends transactions to the device's active segment,
 // publishes via atomic temp+rename [SegmentPublisher], and republishes exact
 // bytes recovered from the durable writer-state outbox after a torn write.

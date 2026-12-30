@@ -3,8 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Plain data of the rebuildable derived index (ADR-0015,
-// docs/decisions/0015-local-sqlite-index.md). Everything here is sendable
+// Plain data of the rebuildable derived index (decisions-rationale.md §Local writer state and rebuildable index). Everything here is sendable
 // across isolates and free of sqlite3 or Flutter imports: the SQLite store
 // (index_store.dart) turns these rows into tables, the indexer
 // (merge_state_indexer.dart) produces them from a merge-state, and the
@@ -42,7 +41,7 @@ final class IndexBlock {
   final String? orderKey;
 
   /// The displayed placement version — the merge-state provenance of the
-  /// displayed structure (sync-transactions-v3 §7).
+  /// displayed structure (openspec/reference/sync-transactions-v3.md §7).
   final String? placementVersion;
 
   /// The transaction that created the block (canonical ID).
@@ -73,7 +72,7 @@ final class IndexProperty {
 
 /// One typed reference occurrence from [sourceBlockId] to [target]. A
 /// reference renders the target block's home content; it never becomes a
-/// second structural parent (ADR-0011).
+/// second structural parent (decisions-rationale.md §Block-centric vault and stable identities).
 final class IndexReference {
   IndexReference({required this.sourceBlockId, required this.target, required this.kind, required this.ordinal});
 
@@ -106,7 +105,7 @@ final class IndexConflict {
   final String detailJson;
 }
 
-/// The permanent deletion record of one block (sync-transactions-v3 §4, §13).
+/// The permanent deletion record of one block (openspec/reference/sync-transactions-v3.md §4, §13).
 final class IndexTombstone {
   IndexTombstone({required this.blockId, required this.deleteVersion, required this.baseJson, required this.retired});
 
@@ -156,7 +155,7 @@ final class IndexSegment {
   final int coveredBytes;
 }
 
-/// A cached remote verification position (sync-transactions-v3 §10). Losing these rows with the
+/// A cached remote verification position (openspec/reference/sync-transactions-v3.md §10). Losing these rows with the
 /// index is the accepted rollback risk; the owner's own writer state lives
 /// in `.noetec/state.sqlite` and is never stored here. The head is stored as
 /// its verified content identity — never a raw file digest.
@@ -187,7 +186,7 @@ final class IndexStreamPosition {
   final bool suspended;
 }
 
-/// A view-specific placement of one block (ADR-0011: placement belongs to
+/// A view-specific placement of one block (decisions-rationale.md §Block-centric vault and stable identities: placement belongs to
 /// the `(viewId, blockId)` context). The current convention stores these as
 /// `props.viewPlacement:<viewId>` JSON values; the indexer extracts them
 /// into this table.
@@ -339,7 +338,7 @@ String? calendarDateOfProperty(String key, Object? value) {
 
 /// A computed block query (vision: query blocks, filtered live views).
 /// Results are computed from the index on every call — query results are
-/// NEVER materialized into the block tree (ADR-0011).
+/// NEVER materialized into the block tree (decisions-rationale.md §Block-centric vault and stable identities).
 final class BlockQuery {
   const BlockQuery({this.type, this.props = const {}, this.text, this.limit = 200});
 
@@ -407,7 +406,7 @@ final class CalendarEntry {
 
 /// One occurrence resolved from a ref/query block: the home block a reader
 /// should render. Occurrences are computed from the index and lead to the
-/// home block; nothing is written back into the tree (ADR-0011).
+/// home block; nothing is written back into the tree (decisions-rationale.md §Block-centric vault and stable identities).
 final class Occurrence {
   Occurrence({required this.homeBlockId, required this.homePageId, required this.homeType});
 

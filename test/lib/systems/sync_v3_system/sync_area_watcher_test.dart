@@ -3,8 +3,8 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Sync-area watcher tests (docs/contracts/sync-transactions-v3.md §8, §10;
-// spec 03): create/change/delete/rename events with content revisions, stale or
+// Sync-area watcher tests (openspec/reference/sync-transactions-v3.md §8, §10;
+// openspec/specs/saved-synchronization/spec.md): create/change/delete/rename events with content revisions, stale or
 // content-identical redelivery does not re-emit, and startup recovery
 // sweeps ONLY known publisher temp artifacts — never authoritative data.
 

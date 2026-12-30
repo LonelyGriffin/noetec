@@ -19,7 +19,7 @@ import 'secure_key_store_port.dart';
 /// A freshly created user identity.
 ///
 /// [mnemonic] is the 24-word BIP39 backup of the 32-byte entropy seed. It is
-/// shown once at creation for backup (ADR-0007 §2). The 32-byte entropy seed
+/// shown once at creation for backup (decisions-rationale.md §Vault-scoped user keys and signed device registries). The 32-byte entropy seed
 /// from which it is derived — not the mnemonic itself — is persisted in secure
 /// storage so the identity can be restored on other devices.
 final class CreatedIdentity {
@@ -54,7 +54,7 @@ final class UserServiceError extends StateError {
 
 /// The strict BIP39 check shared by identity restore and the onboarding
 /// recovery flow: validates [mnemonic] and returns the 32-byte entropy seed
-/// behind it (ADR-0007 §1: the mnemonic is only a human-readable backup of the
+/// behind it (decisions-rationale.md §Vault-scoped user keys and signed device registries: the mnemonic is only a human-readable backup of the
 /// seed). Throws [ArgumentError] when [mnemonic] is not a valid BIP39 phrase.
 Uint8List entropyFromMnemonic(String mnemonic) {
   if (!bip39.validateMnemonic(mnemonic)) {
@@ -73,8 +73,7 @@ Uint8List _hexToBytes(String hex) {
   return bytes;
 }
 
-/// Manages the local, vault-scoped user identity for a vault (ADR-0007,
-/// ADR-0010, docs/contracts/sync-security-v3.md §2).
+/// Manages the local, vault-scoped user identity for a vault (decisions-rationale.md §Vault-scoped user keys and signed device registries, openspec/reference/sync-security-v3.md §2).
 ///
 /// Responsibilities:
 /// - Create an identity: 32 random bytes → 24-word BIP39 mnemonic (backup) →
@@ -107,7 +106,7 @@ abstract interface class IUserService {
   ///
   /// Throws [StateError] when the seed behind [mnemonic] is already bound to
   /// a **different** vault on this device: keys MUST NOT be reused between
-  /// vaults (sync-security-v3 §2). The vault-scoped binding is kept in secure
+  /// vaults (openspec/reference/sync-security-v3.md §2). The vault-scoped binding is kept in secure
   /// storage (see [_persistIdentity]) and is local, non-synced state.
   Future<UserIdentity> restoreIdentity(String vaultRootPath, String vaultId, String mnemonic, {String? userId});
 
@@ -118,7 +117,7 @@ abstract interface class IUserService {
   /// resolvable only when the identity currently loaded for the active vault
   /// (see [loadIdentity]/[currentIdentity]) is that user — a user signs only
   /// their own authority scope (the owner signs `users.json`, a user signs
-  /// their device file, sync-security-v3 §5/§7).
+  /// their device file, openspec/reference/sync-security-v3.md §5/§7).
   ///
   /// Callers must have loaded the identity for the active vault earlier in
   /// the same flow; the check is against the in-memory [currentIdentity], so
@@ -184,7 +183,7 @@ class UserServiceImpl implements IUserService {
     return _persistIdentity(vaultRootPath, vaultId, entropy: entropy, userId: resolvedUserId, name: existing?.name ?? 'Restored User');
   }
 
-  /// Vault-scoping guard (sync-security-v3 §2): the seed behind [entropy]
+  /// Vault-scoping guard (openspec/reference/sync-security-v3.md §2): the seed behind [entropy]
   /// must not be restored into a vault other than the one it is already bound
   /// to on this device.
   ///

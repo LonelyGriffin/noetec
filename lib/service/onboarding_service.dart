@@ -52,7 +52,7 @@ enum OnboardingErrorReason {
   /// The operation is owner-only and the local user is not the owner.
   notOwner,
 
-  /// A different owner key is already trusted for this vault (sync-security-v3 §2).
+  /// A different owner key is already trusted for this vault (openspec/reference/sync-security-v3.md §2).
   ownerKeyConflict,
 
   /// No trust store is configured on this device.
@@ -87,8 +87,8 @@ final class OnboardingError extends StateError {
 
 /// The outcome of [IOnboardingService.createVaultOnboarding]: the created
 /// owner identity, the 24-word BIP39 backup of the identity seed (shown once,
-/// ADR-0007 §2), the local device, and the two registry files the flow wrote
-/// (sync-security-v3 §3.1: vault creation establishes the owner user, its
+/// decisions-rationale.md §Vault-scoped user keys and signed device registries), the local device, and the two registry files the flow wrote
+/// (openspec/reference/sync-security-v3.md §3.1: vault creation establishes the owner user, its
 /// vault-specific key, and the owner's initial active device as signed
 /// bootstrap state).
 final class CreateVaultResult {
@@ -99,7 +99,7 @@ final class CreateVaultResult {
 
   /// The 24-word BIP39 mnemonic backing up the 32-byte identity seed. It is
   /// the only copy that ever leaves secure storage: the UI shows it once for
-  /// backup and never stores it again (ADR-0007 §2).
+  /// backup and never stores it again (decisions-rationale.md §Vault-scoped user keys and signed device registries).
   final String mnemonic;
 
   /// The `users.json` registry after the owner record was written
@@ -135,7 +135,7 @@ final class RestoreResult {
 }
 
 /// An individual invitation the owner created for one participant
-/// (sync-security-v3 §3.2 step 1).
+/// (openspec/reference/sync-security-v3.md §3.2 step 1).
 final class OwnerInvitation {
   const OwnerInvitation({required this.id, required this.participantName, required this.payload});
 
@@ -187,7 +187,7 @@ final class ParticipantJoinResult {
 /// [OnboardingErrorReason]) when no vault is open or a flow precondition
 /// fails.
 ///
-/// Flows (docs/contracts/sync-security-v3.md §3, ADR-0007/ADR-0010):
+/// Flows (openspec/reference/sync-security-v3.md §3, decisions-rationale.md §Vault-scoped user keys and signed device registries):
 /// - [createVaultOnboarding] — vault creation: generate the owner identity +
 ///   the first device, write `users.json` (owner record, owner-signed) and
 ///   `devices/<ownerId>.json` (first device record, user-signed), and return
@@ -415,7 +415,7 @@ class OnboardingServiceImpl implements IOnboardingService {
     bool? usersExistedBefore;
     try {
       // The 24-word mnemonic is the one-time backup of the identity seed
-      // (ADR-0007 §2); it is returned for display, never persisted anywhere
+      // (decisions-rationale.md §Vault-scoped user keys and signed device registries); it is returned for display, never persisted anywhere
       // but secure storage (and even there only the 32-byte seed, not the
       // mnemonic).
       final created = await _userService.createIdentity(root, vault.id, name: ownerName);
@@ -437,7 +437,7 @@ class OnboardingServiceImpl implements IOnboardingService {
       // and metadata only — devices carry no key material (§2).
       final deviceRegistry = await _registry.addDevice(deviceId: device.uuid, name: deviceName ?? device.name);
 
-      // Local trust root (sync-security-v3 §2, §5): the creator pins the
+      // Local trust root (openspec/reference/sync-security-v3.md §2, §5): the creator pins the
       // owner key it just derived. Sync v3 rounds fail closed without it.
       await trustStore.establishKey(root, kVaultOwnerKeyId, created.identity.publicKey);
 
@@ -674,7 +674,7 @@ class OnboardingServiceImpl implements IOnboardingService {
     }
     final pinned = (await trustStore.pinnedKeys(root))[kVaultOwnerKeyId];
     if (pinned != null && pinned != wire.ownerKey) {
-      // sync-security-v3 §2: the stored key stays authoritative; a conflicting
+      // openspec/reference/sync-security-v3.md §2: the stored key stays authoritative; a conflicting
       // invitation is a substitution attempt, not a silent re-bind.
       throw OnboardingError(OnboardingErrorReason.ownerKeyConflict, 'a different owner key is already trusted for this vault');
     }

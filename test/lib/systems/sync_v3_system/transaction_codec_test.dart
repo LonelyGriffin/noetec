@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Transaction codec conformance (docs/contracts/sync-transactions-v3.md
+// Transaction codec conformance (openspec/reference/sync-transactions-v3.md
 // §2–§3): strict identities, duplicate change rejection, unknown required
 // semantics unsupported, unknown optional members preserved verbatim.
 

@@ -4,8 +4,8 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Explicit conflict resolution and exact-value equivalence
-// (docs/contracts/sync-transactions-v3.md §5.1,
-// 02-page-editing-and-saving.spec "Saved conflicts"): only an explicit
+// (openspec/reference/sync-transactions-v3.md §5.1,
+// openspec/specs/page-editing/spec.md "Saved conflicts"): only an explicit
 // resolveField resolves a conflict and its base MUST cover every resolved
 // version; an exactly equal concurrent value becomes equivalent without a
 // new visible conflict and behaves identically for later edits; a different

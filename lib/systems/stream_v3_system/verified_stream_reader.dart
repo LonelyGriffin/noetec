@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// The SINGLE stream reader of sync v3 (docs/contracts/sync-transactions-v3.md
+// The SINGLE stream reader of sync v3 (openspec/reference/sync-transactions-v3.md
 // §9–§11): one classification algorithm over already verified segments,
 // shared by incremental sync
 // (SyncPipeline), state rebuild (SyncStateRebuilder), and the bind-time full

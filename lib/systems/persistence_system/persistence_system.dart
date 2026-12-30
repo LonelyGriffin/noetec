@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // The save pipeline facade over the sync v3 runtime
-// (docs/contracts/sync-transactions-v3.md §12, ADR-0016):
+// (openspec/reference/sync-transactions-v3.md §12, decisions-rationale.md §Journal-only storage and modular monolith):
 //
 // editor action → durable unsaved-branch WAL (BranchWalRecord in
 // `.noetec/state.sqlite`) → VaultRuntimeAdapter.publishSave (outbox → CAS blobs →

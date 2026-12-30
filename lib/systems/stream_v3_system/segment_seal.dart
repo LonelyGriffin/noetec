@@ -3,8 +3,8 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Sync v3 segment end seal (docs/contracts/sync-transactions-v3.md §9,
-// docs/contracts/sync-security-v3.md §4.2): exactly one minimal seal record
+// Sync v3 segment end seal (openspec/reference/sync-transactions-v3.md §9,
+// openspec/reference/sync-security-v3.md §4.2): exactly one minimal seal record
 // terminates every segment file. The stored seal carries ONLY `kind`,
 // `format`, `version`, and the Ed25519 `signature`; the signature is computed
 // over the domain-separated EXACT transaction prefix bytes, so stream,

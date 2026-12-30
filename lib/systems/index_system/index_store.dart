@@ -255,7 +255,7 @@ final class IndexStore {
         covered_bytes INTEGER NOT NULL DEFAULT 0,
         PRIMARY KEY (stream_id, segment_id)
       );
-      -- Cached remote verification positions (sync-transactions-v3 §10):
+      -- Cached remote verification positions (openspec/reference/sync-transactions-v3.md §10):
       -- the ONLY rows that are
       -- knowledge rather than pure derivation, and whose loss is accepted.
       -- The head is stored as its verified content identity (never a raw
@@ -270,7 +270,7 @@ final class IndexStore {
         is_active INTEGER NOT NULL DEFAULT 0,
         suspended INTEGER NOT NULL DEFAULT 0
       );
-      -- View-scoped placements: (viewId, blockId) contexts (ADR-0011).
+      -- View-scoped placements: (viewId, blockId) contexts (decisions-rationale.md §Block-centric vault and stable identities).
       CREATE TABLE IF NOT EXISTS view_placements (
         view_id TEXT NOT NULL,
         block_id TEXT NOT NULL,
@@ -278,7 +278,7 @@ final class IndexStore {
         PRIMARY KEY (view_id, block_id)
       );
       -- The NORMALIZED compact merge-state cache (warm restart,
-      -- sync-transactions-v3 §11):
+      -- openspec/reference/sync-transactions-v3.md §11):
       -- independent rows — one per block, one per applied-transaction
       -- summary, plus a schemas meta row — so an incremental apply rewrites
       -- only the rows it touched instead of the whole history. Every row is
@@ -664,7 +664,7 @@ final class IndexStore {
 
   /// Blocks referencing [targetId] by ID — backlinks. The occurrence leads
   /// to the target's home block; the source block is where the reference
-  /// renders (ADR-0011). Retired and identity-conflicted sources are excluded:
+  /// renders (decisions-rationale.md §Block-centric vault and stable identities). Retired and identity-conflicted sources are excluded:
   /// they are not part of the displayed tree.
   List<Backlink> backlinks(String targetId) {
     return [
@@ -743,7 +743,7 @@ final class IndexStore {
   /// Resolves the occurrences of a ref/query block to their HOME blocks.
   /// A `query` block computes its spec from the index on every call; a ref
   /// occurrence resolves to the referenced block itself. Nothing is written
-  /// back into the tree (ADR-0011).
+  /// back into the tree (decisions-rationale.md §Block-centric vault and stable identities).
   List<Occurrence> occurrencesOf(String blockId) {
     final block = _blockRow(blockId);
     if (block == null) {

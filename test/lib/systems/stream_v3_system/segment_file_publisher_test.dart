@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Real-filesystem checks for IoSegmentPublisher (sync-transactions-v3 §9.1):
+// Real-filesystem checks for IoSegmentPublisher (openspec/reference/sync-transactions-v3.md §9.1):
 // temp file in the target's own directory, write+flush, rename over the
 // target, no temp left after success or failure, and no partial target after
 // an error.
