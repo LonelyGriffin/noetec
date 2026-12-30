@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Blob publication order for one save (docs/contracts/sync-transactions-v3.md
+// Blob publication order for one save (openspec/reference/sync-transactions-v3.md
 // §12). Required blobs MUST be durable (step 2) before the referencing
 // transaction enters the journal (step 3); this guard sits between the durable
 // outbox record (step 1) and journal publication so a transaction never

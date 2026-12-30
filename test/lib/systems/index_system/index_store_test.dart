@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// The derived index store against real SQLite (ADR-0015): versioned schema,
+// The derived index store against real SQLite (decisions-rationale.md §Local writer state and rebuildable index): versioned schema,
 // replaceable content, computed queries
 // (backlinks/LIKE search/property/calendar/occurrences), cached remote
 // positions, and the discard-on-mismatch rule that makes index deletion

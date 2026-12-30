@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Vault-wide sync v3 transaction envelope and change model
-// (docs/contracts/sync-transactions-v3.md §3–§7). Values are complete state,
+// (openspec/reference/sync-transactions-v3.md §3–§7). Values are complete state,
 // never patches. Unknown members are retained verbatim in [extension] so the
 // signed bytes survive a decode→encode pass (§2, §3); [extension] MUST NOT
 // use members owned by the schema — the constructors reject collisions so a

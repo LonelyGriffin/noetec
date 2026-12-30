@@ -6,7 +6,7 @@
 // Test harness for sync v3: deterministic transaction factories and change
 // builders. HLC keys are synthetic but canonical (`<ms>-<counter>-<8 hex>`);
 // causality in tests always comes from base/parent references, never from
-// HLC (docs/contracts/sync-transactions-v3.md §2, §5).
+// HLC (openspec/reference/sync-transactions-v3.md §2, §5).
 
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';

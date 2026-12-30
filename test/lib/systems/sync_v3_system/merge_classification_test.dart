@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Causal classification of state-based field values
-// (docs/contracts/sync-transactions-v3.md §5): fast-forward, already covered,
+// (openspec/reference/sync-transactions-v3.md §5): fast-forward, already covered,
 // and concurrent are decided by base/history reachability, never by HLC; a
 // missing or unknown base is never treated as fast-forward; only an explicit
 // resolveField change resolves a conflict; a rejected transaction never

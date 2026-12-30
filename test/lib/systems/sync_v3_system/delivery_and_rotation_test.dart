@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Delivery and rotation regressions on the real production harness
-// (docs/contracts/sync-transactions-v3.md §8–§11): partial/stale Dropbox-style delivery against cached positions,
+// (openspec/reference/sync-transactions-v3.md §8–§11): partial/stale Dropbox-style delivery against cached positions,
 // late CAS blob delivery, segment rotation, fresh-device full-replay bind,
 // materialization edge cases, and save-during-gap refusal. Every scenario
 // runs the real VaultRuntimeAdapter + writer state + segments + seals + crypto +

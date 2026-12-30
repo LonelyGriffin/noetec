@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Incremental index apply (ADR-0015, sync-transactions-v3 §11): a local save
+// Incremental index apply (decisions-rationale.md §Local writer state and rebuildable index, openspec/reference/sync-transactions-v3.md §11): a local save
 // and a sync round's merged suffix update ONLY the affected rows of the
 // derived index and the normalized merge-state cache — never the whole
 // history. These tests pin the contract:

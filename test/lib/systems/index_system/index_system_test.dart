@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Derived-index integration checks (ADR-0015, sync-transactions-v3 §10–§11):
+// Derived-index integration checks (decisions-rationale.md §Local writer state and rebuildable index, openspec/reference/sync-transactions-v3.md §10–§11):
 // a REAL journal of signed, verified segments rebuilds the REAL SQLite index
 // end to end — backlinks, full-text search, property queries, calendar, and
 // query/ref occurrences resolve to home blocks; cached remote verification

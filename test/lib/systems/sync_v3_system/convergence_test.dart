@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Merge convergence (docs/contracts/sync-transactions-v3.md §1, §14):
+// Merge convergence (openspec/reference/sync-transactions-v3.md §1, §14):
 // independent field edits, fast-forward, stale, and concurrent values;
 // explicit content resolution with exact-value equivalence; structural
 // conflicts and order-key ties; subtree deletion. The same verified

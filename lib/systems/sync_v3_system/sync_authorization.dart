@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Authorization for the sync v3 pipeline (docs/contracts/sync-security-v3.md
+// Authorization for the sync v3 pipeline (openspec/reference/sync-security-v3.md
 // §2, §5, §7, §9): the shared area is untrusted, so every sync round starts
 // from the locally trusted owner key, verifies the owner-signed user registry
 // and every user-signed device registry, and applies the strict allowlist: a
@@ -92,7 +92,7 @@ final class VerifiedRegistries {
 
 /// Loads and verifies the v3 registries from raw file bytes supplied by the
 /// caller (the transport/file layer). Verification order follows
-/// sync-security-v3 §9 steps 1–2: the user registry under the trusted owner
+/// openspec/reference/sync-security-v3.md §9 steps 1–2: the user registry under the trusted owner
 /// key, then every device registry under its user's authorized current key.
 class SyncRegistriesLoader {
   SyncRegistriesLoader({required this.crypto, RegistrySigning? signing}) : _signing = signing ?? RegistrySigning(crypto);
@@ -211,7 +211,7 @@ final class _RegistryKeys implements IRegistryKeyProvider {
 /// Supplies the verified registries for each sync round. Implementations
 /// MUST refresh from durable local state on every call: authorization may
 /// be revoked between rounds, and a pipeline must not keep applying on
-/// stale authority (sync-security-v3 §7, §9).
+/// stale authority (openspec/reference/sync-security-v3.md §7, §9).
 ///
 /// Returning `null` is fail-closed: the round applies no new contributions
 /// while local data stays preserved. Implementations must never replace a

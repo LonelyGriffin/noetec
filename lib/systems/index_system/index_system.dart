@@ -256,7 +256,7 @@ class IndexSystem implements StorageIndex {
     return _enqueueOnQueue(() => runner.send(command)).then<T>((value) => value as T);
   }
 
-  /// Full verified-journal replay (ADR-0015): replays verified segments and
+  /// Full verified-journal replay (decisions-rationale.md §Local writer state and rebuildable index): replays verified segments and
   /// atomically replaces derived state and cached positions. Writer state and
   /// WAL are untouched. Used for end-to-end replay verification; production
   /// binds use [rebuildFromState] / [applyTransactions] after the writer's
@@ -371,10 +371,10 @@ class IndexSystem implements StorageIndex {
 
   /// The computed occurrences of a ref/query block, resolved to their home
   /// blocks. Computed from the index on every call; never written back into
-  /// the tree (ADR-0011).
+  /// the tree (decisions-rationale.md §Block-centric vault and stable identities).
   Future<List<Occurrence>> occurrencesOf(String blockId) => _run(IndexOccurrencesCommand(blockId));
 
-  /// The cached remote verification positions (sync-transactions-v3 §10).
+  /// The cached remote verification positions (openspec/reference/sync-transactions-v3.md §10).
   @override
   Future<List<IndexStreamPosition>> positions() => _run(const IndexPositionsCommand());
 
@@ -397,7 +397,7 @@ class IndexSystem implements StorageIndex {
     }
   }
 
-  /// Replaces the cached remote verification positions (sync-transactions-v3 §10): the pipeline
+  /// Replaces the cached remote verification positions (openspec/reference/sync-transactions-v3.md §10): the pipeline
   /// advanced them during a live sync round and the cache survives restarts,
   /// so stale deliveries can never roll accepted state back.
   @override

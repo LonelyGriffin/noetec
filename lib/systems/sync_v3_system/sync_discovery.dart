@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Stream discovery and head exchange for sync v3
-// (docs/contracts/sync-transactions-v3.md §8, §10).
+// (openspec/reference/sync-transactions-v3.md §8, §10).
 // Discovery enumerates the ACTUAL segment files under
 // `.sync/streams/<userId>--<deviceId>/` — at most one current active segment
 // and any number of immutable sealed ones. `state.json` is a mutable hint:
@@ -23,7 +23,7 @@ import 'package:noetec/systems/stream_v3_system/stream_positions.dart';
 const String syncStreamsDirName = 'streams';
 
 /// Vault-wide content-addressed blob objects
-/// (docs/contracts/content-addressed-blobs-v1.md §2).
+/// (openspec/reference/content-addressed-blobs-v1.md §2).
 const String syncBlobsDirName = 'blobs';
 
 const String stateJsonFileName = 'state.json';

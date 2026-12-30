@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Save-transaction construction for sync v3 (docs/contracts/sync-transactions-v3.md
+// Save-transaction construction for sync v3 (openspec/reference/sync-transactions-v3.md
 // §4–§6): changed-field extraction against the editor/save base, the unsaved
 // editing branch attached to its original base versions without rebasing on
 // remote updates, property presence (absent vs. present `null` vs. deleted),
@@ -276,7 +276,7 @@ final class SaveTransactionBuilder {
 /// Incoming saved changes never rebase this branch; a save builds its
 /// transaction from the original base versions, so independent fields merge,
 /// equal concurrent values become equivalent, and differing values conflict
-/// (02-page-editing-and-saving.spec "Unsaved editing base").
+/// (openspec/specs/page-editing/spec.md "Unsaved editing base").
 final class UnsavedEditorBranch {
   UnsavedEditorBranch({required this.base, SaveTransactionBuilder? builder}) : builder = builder ?? SaveTransactionBuilder();
 
@@ -307,7 +307,7 @@ final class UnsavedEditorBranch {
 }
 
 /// Copy ID assignment for blocks and subtrees (§4,
-/// 02-page-editing-and-saving.spec "Copy"). Every copied block receives a
+/// openspec/specs/page-editing/spec.md "Copy"). Every copied block receives a
 /// fresh ID; typed references inside the copied set — `ref` inline targets
 /// and properties whose schema declares them as references — point at the
 /// copies; arbitrary string values, references outside the copy, and incoming

@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Plain-text clipboard over the page model (STORAGE_REDESIGN_PLAN.md этап 7):
+// Plain-text clipboard over the page model:
 // the Markdown clipboard pipeline is gone with the Markdown storage. Copy
 // serializes the selected blocks as plain text (blocks separated by blank
 // lines); paste splits text into blocks on blank lines. Block IDs for pasted

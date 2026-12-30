@@ -18,7 +18,7 @@ import 'common/integration_test_runner.dart';
 /// `flutter test` process with software rendering forced
 /// (`LIBGL_ALWAYS_SOFTWARE=1`, `GALLIUM_DRIVER=llvmpipe`). `--jobs > 1` is
 /// experimental and flakes under GPU/EGL contention. See the
-/// `integration-testing` skill.
+/// `noetec-integration-testing` skill.
 ///
 /// Usage:
 ///   dart run scripts/run_integration_tests.dart

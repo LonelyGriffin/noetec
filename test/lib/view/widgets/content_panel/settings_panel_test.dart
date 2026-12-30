@@ -157,7 +157,7 @@ void main() {
     await tester.tap(find.byTooltip('Add user'));
     await tester.pumpAndSettle();
 
-    // sync-security-v3 §3.2: enrollment requires a trusted invitation
+    // openspec/reference/sync-security-v3.md §3.2: enrollment requires a trusted invitation
     // confirmed by the owner; a public-key form alone does not authorize
     // participation. The owner-side action offered instead is the individual
     // invitation creation (§3.2 step 1).
@@ -236,7 +236,7 @@ void main() {
       // a vault without an established owner is not a reachable state, and
       // shared-folder contents MUST NOT establish one (§2) — so no bootstrap
       // affordance may exist.
-      // sync-security-v3 §3.1/§2: owner at vault creation; no first-opener
+      // openspec/reference/sync-security-v3.md §3.1/§2: owner at vault creation; no first-opener
       // "Become the owner" path.
       expect(find.text('Become the owner'), findsNothing);
     });

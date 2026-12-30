@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Blob delivery through real two-folder synchronization
-// (docs/contracts/content-addressed-blobs-v1.md §4–§5, §8): a signed transaction may arrive before its
+// (openspec/reference/content-addressed-blobs-v1.md §4–§5, §8): a signed transaction may arrive before its
 // object — the transaction still applies, the reference is a waiting state,
 // and a later round fetches, verifies, and publishes the object. Corrupt and
 // short deliveries are rejected without publishing anything or touching the

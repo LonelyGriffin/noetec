@@ -7,7 +7,7 @@
 // concurrent placements with exact-value equivalence, cycles with a
 // deterministic displayed fallback, independent per-block deletions,
 // delete/modify, delete/move, new children in deleted subtrees, and explicit
-// structural resolutions (docs/contracts/sync-transactions-v3.md §4, §7). No
+// structural resolutions (openspec/reference/sync-transactions-v3.md §4, §7). No
 // winner is ever picked by arrival order; conflicts and displayed reads are
 // derived deterministically from merge-state.
 

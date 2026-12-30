@@ -3,8 +3,8 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Watcher over the shared `.sync` area (docs/contracts/sync-transactions-v3.md
-// §8, §10; docs/specs/03-synchronization-and-recovery.spec). Reports
+// Watcher over the shared `.sync` area (openspec/reference/sync-transactions-v3.md
+// §8, §10; openspec/specs/saved-synchronization/spec.md). Reports
 // create/change/delete/rename events for stream segments and CAS blobs with
 // SHA-256 content revisions; active→sealed rotation appears as a rename.
 //

@@ -23,7 +23,7 @@ import 'helpers/vault_flows.dart';
 import 'helpers/widget_finders.dart';
 
 /// User-facing identity and device behavior that is independent of the storage
-/// format. The normative target is `docs/contracts/sync-security-v3.md`.
+/// format. The normative target is `openspec/reference/sync-security-v3.md`.
 String mutatePayloadField(String payload, String field) {
   final json = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(payload)))) as Map<String, dynamic>;
   final value = json[field] as String;

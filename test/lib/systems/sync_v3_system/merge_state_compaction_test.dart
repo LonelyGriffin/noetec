@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Compact working state (docs/contracts/sync-transactions-v3.md §5): merge-state
+// Compact working state (openspec/reference/sync-transactions-v3.md §5): merge-state
 // is the current state plus causal metadata, never a second history. These tests
 // pin the storage model: only heads hold values, covered versions keep
 // identity/base/policy metadata under an explicit evicted marker, and applied

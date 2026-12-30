@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Owner-side segment writer for sync v3 (docs/contracts/sync-transactions-v3.md
+// Owner-side segment writer for sync v3 (openspec/reference/sync-transactions-v3.md
 // §8–§9, §12). Appending a transaction replaces the active seal with the new
 // transaction plus a fresh seal. Active→sealed finalization is a rename step,
 // NOT a re-sign: the sealed file carries identical bytes and signature for the

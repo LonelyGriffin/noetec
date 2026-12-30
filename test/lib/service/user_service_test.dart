@@ -36,7 +36,7 @@ void main() {
 
       expect(fs.files[identityPath], isNotNull);
       final json = jsonDecode(fs.files[identityPath]!) as Map<String, dynamic>;
-      // sync-security-v3 §5: role/authorization lives in the owner-signed
+      // openspec/reference/sync-security-v3.md §5: role/authorization lives in the owner-signed
       // users.json registry; the local identity.json carries no role or other
       // authorization fields.
       expect(json.keys.toSet(), {'userId', 'name', 'publicKey'});
@@ -49,7 +49,7 @@ void main() {
       fs.files[identityPath] = jsonEncode({'userId': 'user-1', 'name': 'No Role', 'publicKey': 'abc123'});
 
       final loaded = await service.loadIdentity(vaultRoot);
-      // sync-security-v3 §5/§2: identity.json has no role/authorization
+      // openspec/reference/sync-security-v3.md §5/§2: identity.json has no role/authorization
       // Authorization fields are not required when reading local public identity.
       expect(loaded, isNotNull);
       expect(loaded!.name, 'No Role');
@@ -129,7 +129,7 @@ void main() {
         final fs2 = FakeFileSystemService();
         final other = buildService(fs2, keyStore);
 
-        // sync-security-v3 §2: each user has one current key per vault, keys
+        // openspec/reference/sync-security-v3.md §2: each user has one current key per vault, keys
         // MUST NOT be reused between vaults; restoring one mnemonic into
         // another vault must be rejected.
         await expectLater(other.restoreIdentity(otherRoot, 'vault-2', created.mnemonic), throwsA(isA<StateError>()));
@@ -143,7 +143,7 @@ void main() {
       test('restoreIdentity rejects restoring into another vaultId of the same folder', () async {
         final created = await service.createIdentity(vaultRoot, vaultId);
 
-        // sync-security-v3 §2: vault-scoped keys — the same mnemonic MUST NOT
+        // openspec/reference/sync-security-v3.md §2: vault-scoped keys — the same mnemonic MUST NOT
         // be restored under a different vault id, even in the same folder.
         await expectLater(service.restoreIdentity(vaultRoot, 'vault-2', created.mnemonic), throwsA(isA<StateError>()));
 

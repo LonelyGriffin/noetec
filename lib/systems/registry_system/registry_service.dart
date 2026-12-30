@@ -247,7 +247,7 @@ class RegistryServiceImpl implements IRegistryService {
 
   String _nameOf(String path) => p.basename(path);
 
-  /// sync-security-v3 §7: "Older state MUST NOT silently replace accepted
+  /// openspec/reference/sync-security-v3.md §7: "Older state MUST NOT silently replace accepted
   /// newer authorization" — when the known-good cache holds a newer revision
   /// than a lone candidate, the candidate is stale: it is rejected (reported,
   /// preserved on disk), never adopted through the fast path.
@@ -262,7 +262,7 @@ class RegistryServiceImpl implements IRegistryService {
 
   /// The cached known-good revision for [cacheKey], or null when absent or
   /// unparseable. The merge commit floors its new revision at this value
-  /// (sync-security-v3 §7: a committed merge must never look older than the
+  /// (openspec/reference/sync-security-v3.md §7: a committed merge must never look older than the
   /// accepted newer authorization).
   Hlc? _knownGoodRevision(String cacheKey) {
     final entry = _cache.get(cacheKey);
@@ -299,7 +299,7 @@ class RegistryServiceImpl implements IRegistryService {
     return (identity: identity, lastVerified: lastVerified, trustedOwnerKey: await _readTrustedOwnerKey(root));
   }
 
-  /// The locally trusted owner key (sync-security-v3 §2), or `null` when the
+  /// The locally trusted owner key (openspec/reference/sync-security-v3.md §2), or `null` when the
   /// device has not established one (e.g. a fresh machine that has not yet
   /// created the vault or joined through a trusted invitation).
   Future<String?> _readTrustedOwnerKey(String root) async {
@@ -526,7 +526,7 @@ class RegistryServiceImpl implements IRegistryService {
 
     // The merge result keeps the authors' per-record signatures; only the
     // whole-file signature is re-stamped under the owner's key
-    // (sync-security-v3 §7). The owner_user_id and version are carried from
+    // (openspec/reference/sync-security-v3.md §7). The owner_user_id and version are carried from
     // the winning (latest) file.
     final sorted = [...valid]..sort((a, b) => a.$2.revision.compareTo(b.$2.revision));
     final winner = sorted.last.$2;
@@ -535,7 +535,7 @@ class RegistryServiceImpl implements IRegistryService {
       for (final (path, _) in valid)
         if (path != canonical) path,
     ];
-    // sync-security-v3 §7: the merged revision must not go backwards
+    // openspec/reference/sync-security-v3.md §7: the merged revision must not go backwards
     // relative to the accepted known-good revision either.
     final knownGood = _knownGoodRevision('users.json');
     final maxInput = _maxRevision([for (final v in valid) v.$2.revision, ?knownGood]);
@@ -592,7 +592,7 @@ class RegistryServiceImpl implements IRegistryService {
       for (final (path, _) in valid)
         if (path != canonical) path,
     ];
-    // sync-security-v3 §7: the merged revision must not go backwards
+    // openspec/reference/sync-security-v3.md §7: the merged revision must not go backwards
     // relative to the accepted known-good revision either.
     final knownGood = _knownGoodRevision('devices/$userId.json');
     final maxInput = _maxRevision([for (final v in valid) v.$2.revision, ?knownGood]);
@@ -835,7 +835,7 @@ class RegistryServiceImpl implements IRegistryService {
     return current;
   }
 
-  /// The shared commit of a user-registry mutation (sync-security-v3 §5, §7): stamps the next
+  /// The shared commit of a user-registry mutation (openspec/reference/sync-security-v3.md §5, §7): stamps the next
   /// revision from the loaded [current] state, re-signs the whole file under
   /// the owner's key, writes it atomically, and refreshes the known-good cache
   /// from the verified canonical file. The record list (with the authors'
@@ -886,7 +886,7 @@ class RegistryServiceImpl implements IRegistryService {
     final current = await _loadUserRegistryForMutation(root, refusingMessage: 'canonical users.json is absent or fails verification; refusing to overwrite it');
     final isBootstrap = current == null;
     if (isBootstrap && userId != operatorId) {
-      // sync-security-v3 §3.1: vault creation establishes the local user as the owner.
+      // openspec/reference/sync-security-v3.md §3.1: vault creation establishes the local user as the owner.
       throw ArgumentError.value(userId, 'userId', 'the first user of a vault must be the local identity ($operatorId)');
     }
     final effective = current ?? UserRegistry(version: 2, revision: _zeroHlc, parent: null, ownerUserId: operatorId, users: const [], signature: '');
@@ -902,7 +902,7 @@ class RegistryServiceImpl implements IRegistryService {
     final ownerKey = await _operatorPrivateKey(operatorId);
     final now = _hlcService.now();
     final existing = effective.usersById[userId];
-    // The owner signs every users.json record (sync-security-v3 §5).
+    // The owner signs every users.json record (openspec/reference/sync-security-v3.md §5).
     final unsignedRecord = UserRecord(
       userId: userId,
       name: name,
@@ -934,7 +934,7 @@ class RegistryServiceImpl implements IRegistryService {
     final target = current.usersById[userId];
     if (target == null) throw ArgumentError.value(userId, 'userId', 'not present in users.json');
     if (userId == current.ownerUserId) {
-      // sync-security-v3 §2/§5: the owner record is the vault trust root; it
+      // openspec/reference/sync-security-v3.md §2/§5: the owner record is the vault trust root; it
       // is never revoked through an ordinary user-registry update.
       throw RegistryError(RegistryErrorReason.cannotRevokeOwner, 'cannot revoke the owner');
     }
@@ -942,7 +942,7 @@ class RegistryServiceImpl implements IRegistryService {
     final ownerKey = await _operatorPrivateKey(operatorId);
     final now = _hlcService.now();
     // The owner re-issues the record with removedAt set (tombstone,
-    // sync-security-v3 §5); revocation keeps the record (and its key history)
+    // openspec/reference/sync-security-v3.md §5); revocation keeps the record (and its key history)
     // as history.
     final tombstone = UserRecord(
       userId: target.userId,
@@ -966,7 +966,7 @@ class RegistryServiceImpl implements IRegistryService {
   Future<UserRegistry> rotateUserKey({required String userId, required String newPublicKey}) async {
     final (root, operatorId) = await _prepareMutation();
 
-    // sync-security-v3 §2: the authorized key is a base64url Ed25519 public key (32 bytes).
+    // openspec/reference/sync-security-v3.md sync-security-v3 §2: the authorized key is a base64url Ed25519 public key (32 bytes).
     final List<int> decodedKey;
     try {
       decodedKey = base64UrlDecode(newPublicKey);
@@ -991,14 +991,14 @@ class RegistryServiceImpl implements IRegistryService {
       throw RegistryError(RegistryErrorReason.cannotRotateOwner, 'cannot rotate the owner record (§5: the owner key is not rotated by an ordinary user-registry update)');
     }
     if (target.isRemoved) {
-      // sync-security-v3 §7: a revocation tombstone is terminal — rotation
+      // openspec/reference/sync-security-v3.md §7: a revocation tombstone is terminal — rotation
       // must not resurrect a revoked identity.
       throw RegistryError(RegistryErrorReason.userRevoked, 'user $userId is revoked; rotation must not resurrect a tombstoned record (sync-security-v3 §7)');
     }
 
     final ownerKey = await _operatorPrivateKey(operatorId);
     final now = _hlcService.now();
-    // sync-security-v3 §6: the owner authorizes the new current key and
+    // openspec/reference/sync-security-v3.md §6: the owner authorizes the new current key and
     // records the previous key in historicalKeys (boundaries: the §6 `{}`
     // placeholder). Previously accepted entries stay verifiable history under
     // the recorded key; §5: the owner signs the record and the whole file.
@@ -1039,7 +1039,7 @@ class RegistryServiceImpl implements IRegistryService {
     final now = _hlcService.now();
     final existing = effective.devicesById[deviceId];
     // A device record is an allowlist entry with no key material
-    // (sync-security-v3 §2, §7). The owning user is identified by the
+    // (openspec/reference/sync-security-v3.md §2, §7). The owning user is identified by the
     // registry file, not by a per-record field.
     final unsigned = DeviceRecord(deviceId: deviceId, name: name, addedAt: existing?.addedAt ?? now, updatedAt: now, removedAt: null, signature: '');
     final signed = await _signing.signDeviceRecord(unsigned, userKey);
@@ -1062,7 +1062,7 @@ class RegistryServiceImpl implements IRegistryService {
 
     final userKey = await _operatorPrivateKey(operatorId);
     final now = _hlcService.now();
-    // sync-security-v3 §7: revocation tombstones the record; the device stays
+    // openspec/reference/sync-security-v3.md §7: revocation tombstones the record; the device stays
     // declared in the signed registry so accepted history remains attributable.
     final tombstone = DeviceRecord(deviceId: target.deviceId, name: target.name, addedAt: target.addedAt, updatedAt: now, removedAt: now, signature: '');
     final signedTomb = await _signing.signDeviceRecord(tombstone, userKey);

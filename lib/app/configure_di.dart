@@ -40,7 +40,7 @@ Future<void> configureDI({IFileSystemService? fileSystem, ISettingsService? sett
   getIt.registerSingleton<IUserService>(UserServiceImpl(getIt<IFileSystemService>(), getIt<IIdService>(), getIt<ICryptoService>(), getIt<ISecureKeyStore>()));
   getIt.registerSingleton<ITrustStore>(TrustStoreImpl(getIt<IFileSystemService>()));
   getIt.registerSingleton<IRecentVaultsStore>(RecentVaultsStore(getIt<ISettingsService>()));
-  // Vault creation establishes the owner (sync-security-v3 §3.1); the
+  // Vault creation establishes the owner (openspec/reference/sync-security-v3.md §3.1); the
   // bootstrap callback is mandatory. The wiring is a lazy closure — injecting
   // IOnboardingService into VaultSystem would create a dependency cycle
   // (onboarding already depends on VaultSystem) — resolved only when a vault
@@ -55,7 +55,7 @@ Future<void> configureDI({IFileSystemService? fileSystem, ISettingsService? sett
     ),
     dispose: (system) => system.dispose(),
   );
-  // The derived index (ADR-0015): the rebuildable
+  // The derived index (decisions-rationale.md §Local writer state and rebuildable index): the rebuildable
   // `.noetec/cache/index.sqlite` on a worker isolate plus the sync-area
   // watcher. No-op while no vault is open.
   getIt.registerSingleton<IndexSystem>(IndexSystem(vaultSystem: getIt<VaultSystem>()), dispose: (system) => system.dispose());
@@ -110,7 +110,7 @@ Future<void> configureDI({IFileSystemService? fileSystem, ISettingsService? sett
     ),
     dispose: (controller) => controller.dispose(),
   );
-  // The sync v3 vault runtime (sync-transactions-v3 §12): writer state,
+  // The sync v3 vault runtime (openspec/reference/sync-transactions-v3.md §12): writer state,
   // journal publication, save pipeline, sync rounds, page materialization,
   // and conflict surfaces. It binds after onboarding.
   getIt.registerSingleton<VaultRuntimeAdapter>(

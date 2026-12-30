@@ -7,8 +7,8 @@
 // versions it started from; incoming saved changes never rebase it; a save
 // builds its transaction from the original base, so independent fields merge,
 // equal concurrent values become equivalent, and differing concurrent values
-// conflict (docs/contracts/sync-transactions-v3.md §5, §5.1;
-// 02-page-editing-and-saving.spec "Unsaved editing base").
+// conflict (openspec/reference/sync-transactions-v3.md §5, §5.1;
+// openspec/specs/page-editing/spec.md "Unsaved editing base").
 
 import 'package:flutter_test/flutter_test.dart';
 

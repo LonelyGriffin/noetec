@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Critical-path tests for sync v3 segments and end seals
-// (docs/contracts/sync-transactions-v3.md §8–§9): exact-byte seal vectors,
+// (openspec/reference/sync-transactions-v3.md §8–§9): exact-byte seal vectors,
 // append logically replacing the active seal, deterministic reseal,
 // finalization WITHOUT a re-sign (identical bytes and signature), torn
 // writes, exact-byte signing sensitivity (any prefix/Unicode change

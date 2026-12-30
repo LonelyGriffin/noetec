@@ -169,7 +169,7 @@ final class _BindRequest {
   bool superseded = false;
 }
 
-/// Local performance policy — segment rotation (sync-transactions-v3.md §8;
+/// Local performance policy — segment rotation (openspec/reference/sync-transactions-v3.md §8;
 /// closing thresholds are local performance policy, not part of the security
 /// contract). Without rotation every save re-serializes and re-seals the whole
 /// growing active file (~210 ms at 1 MB on Windows), so the active segment is

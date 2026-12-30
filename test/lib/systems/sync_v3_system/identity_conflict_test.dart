@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Global identity collisions (docs/contracts/sync-transactions-v3.md §4):
+// Global identity collisions (openspec/reference/sync-transactions-v3.md §4):
 // different creation state for the same global ID never produces a winner.
 // The ID is isolated from the normal tree and reads, every creation state is
 // retained deterministically, work before or after the collision is retained

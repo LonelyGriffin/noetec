@@ -1,3 +1,7 @@
+// Noetec.
+// Copyright (c) 2026 The Noetec Authors.
+// See the AUTHORS file for the full list of contributors.
+// AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/entity/device/device_identity.dart';
 
@@ -8,7 +12,7 @@ void main() {
 
       final json = identity.toJson();
 
-      // sync-security-v3 §2: a device has a deviceId and metadata only;
+      // openspec/reference/sync-security-v3.md §2: a device has a deviceId and metadata only;
       // devices do not have independent authorization keys, so the serialized
       // form carries no public_key member.
       expect(json.keys.toSet(), {'uuid', 'name', 'created_at', 'last_hlc'});

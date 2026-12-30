@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Cached verification positions of remote streams
-// (docs/contracts/sync-transactions-v3.md §10, sync-security-v3.md §8).
+// (openspec/reference/sync-transactions-v3.md §10, openspec/reference/sync-security-v3.md §8).
 // The derived index may cache for every remote
 // stream the verified head as (lastVerifiedSeq + content identity: segment
 // id, first sequence, covered-byte count, exact-prefix content hash, and the

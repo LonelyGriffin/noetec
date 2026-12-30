@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Strict segment parser and signature verifier (docs/contracts/sync-transactions-v3.md
+// Strict segment parser and signature verifier (openspec/reference/sync-transactions-v3.md
 // §8–§9). A segment file is UTF-8 JSONL with LF endings: one transaction object
 // per line, exactly one minimal seal object as the final line, no blank lines,
 // no records after the seal. The seal signature covers

@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Transport-independent synchronization channel (docs/contracts/sync-transactions-v3.md
+// Transport-independent synchronization channel (openspec/reference/sync-transactions-v3.md
 // §10): ordinary synchronization exchanges
 // stream heads, transfers missing valid segments, and incrementally merges
 // their transactions. Server and P2P transports use the same logical
@@ -11,7 +11,7 @@
 // talks only to [SyncTransport] — the file transport below is one
 // implementation, not the protocol.
 //
-// The shared folder is untrusted (sync-security-v3.md §1): a transport
+// The shared folder is untrusted (openspec/reference/sync-security-v3.md §1): a transport
 // returns exactly the bytes that are stored, missing files yield null, and
 // nothing here mutates either side's data. The pipeline verifies every
 // returned byte before applying it.

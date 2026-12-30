@@ -7,7 +7,7 @@ import 'package:noetec/entity/hlc.dart';
 
 import 'registry_record.dart';
 
-/// A user entry in the user registry (docs/contracts/sync-security-v3.md §5).
+/// A user entry in the user registry (openspec/reference/sync-security-v3.md §5).
 ///
 /// Wire keys (camelCase, exactly as the spec shows): `userId`, `name`,
 /// `publicKey`, `historicalKeys`, `permissions`, `updatedAt`, `removedAt`,
@@ -109,7 +109,7 @@ final class UserRecord implements RegistryRecord {
   }
 }
 
-/// A device entry in a per-user device registry (docs/contracts/sync-security-v3.md §7).
+/// A device entry in a per-user device registry (openspec/reference/sync-security-v3.md §7).
 ///
 /// A device has **no independent authorization key** (§2): the wire record
 /// carries only `deviceId`, `name`, `addedAt`, `updatedAt`, `removedAt`,
@@ -184,7 +184,7 @@ final class DeviceRecord implements RegistryRecord {
   }
 }
 
-/// The user registry: `.sync/users.json` (docs/contracts/sync-security-v3.md §5).
+/// The user registry: `.sync/users.json` (openspec/reference/sync-security-v3.md §5).
 ///
 /// Whole-file signature by the **owner's** user key over the canonical JSON
 /// of the file without its top-level `signature` field, retaining the
@@ -265,7 +265,7 @@ final class UserRegistry {
   }
 
   /// Structural validation independent of signatures
-  /// (docs/contracts/sync-security-v3.md §5): user ids unique, the owner
+  /// (openspec/reference/sync-security-v3.md §5): user ids unique, the owner
   /// record must exist, and the registry format version must be 2. The
   /// version is checked last so that structural problems are reported for
   /// what they are rather than masked by the format-version error.
@@ -290,7 +290,7 @@ final class UserRegistry {
 }
 
 /// A per-user device registry: `.sync/devices/<userId>.json`
-/// (docs/contracts/sync-security-v3.md §7).
+/// (openspec/reference/sync-security-v3.md §7).
 ///
 /// Whole-file signature by the **owning user's** current key over the
 /// canonical JSON of the file without its top-level `signature` field. The
@@ -371,7 +371,7 @@ final class DeviceRegistry {
   }
 
   /// Structural validation independent of signatures
-  /// (docs/contracts/sync-security-v3.md §7): device IDs unique within the
+  /// (openspec/reference/sync-security-v3.md §7): device IDs unique within the
   /// file and the registry format version must be 2. The version is checked
   /// last so that structural problems are reported for what they are rather
   /// than masked by the format-version error.

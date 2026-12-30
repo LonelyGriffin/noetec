@@ -74,7 +74,7 @@ class VaultSystem implements StorageVaultLifecycle {
   Stream<VaultEntity> get vaultCreated => _vaultCreatedController.stream;
 
   /// Owner bootstrap, invoked at the end of vault creation after the new vault
-  /// is open on disk (sync-security-v3 §3.1: vault creation establishes the
+  /// is open on disk (openspec/reference/sync-security-v3.md §3.1: vault creation establishes the
   /// owner user, its vault-specific key, and the owner's initial active device
   /// as signed bootstrap state). Awaited before the vault is announced as
   /// created: a vault without an established owner is not usable, so a
@@ -177,7 +177,7 @@ class VaultSystem implements StorageVaultLifecycle {
   Future<VaultEntity> _createVaultUpToBootstrap(({String parentPath, String vaultName}) params, String directoryPath) async {
     final noetecDir = p.join(directoryPath, '.noetec');
     await _fileSystem.createDirectory(noetecDir);
-    // Shared sync layout (ADR-0016): only `.sync` is shared. The welcome page
+    // Shared sync layout (decisions-rationale.md §Journal-only storage and modular monolith): only `.sync` is shared. The welcome page
     // arrives later as a signed journal transaction after the owner bootstrap
     // (sync v3 runtime bind).
     await _fileSystem.createDirectory(p.join(directoryPath, '.sync', 'streams'));
@@ -194,7 +194,7 @@ class VaultSystem implements StorageVaultLifecycle {
     currentVault.value = vault;
 
     // Establish the owner before the vault is announced as created
-    // (sync-security-v3 §3.1): a vault without an established owner is not
+    // (openspec/reference/sync-security-v3.md §3.1): a vault without an established owner is not
     // usable. A bootstrap failure fails the whole creation command. The
     // welcome page is created by the sync v3 runtime after this bootstrap,
     // through the journal.
