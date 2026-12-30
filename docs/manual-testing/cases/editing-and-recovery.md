@@ -10,9 +10,9 @@ the app inside the test process; they do not kill `noetec.exe`.
 
 See [../README.md](../README.md) for environment and safety rules. The relevant
 behavior is defined by
-[page editing and saving](https://github.com/LonelyGriffin/noetec-workspace/blob/main/openspec/specs/page-editing/spec.md)
+[page editing and saving](https://github.com/LonelyGriffin/noetec-dev/blob/main/openspec/specs/page-editing/spec.md)
 and
-[synchronization and recovery](https://github.com/LonelyGriffin/noetec-workspace/blob/main/openspec/specs/saved-synchronization/spec.md).
+[synchronization and recovery](https://github.com/LonelyGriffin/noetec-dev/blob/main/openspec/specs/saved-synchronization/spec.md).
 
 ## REC-001. Real force kill and unsaved-branch recovery
 

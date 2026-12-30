@@ -40,12 +40,12 @@ issue, а действуйте по инструкции из [SECURITY_RU.md](S
 5. Исправления по ревью отправляйте в ту же ветку. Владелец репозитория
    рассматривает и сливает PR.
 
-Карта кода находится в [архитектурном руководстве](https://github.com/LonelyGriffin/noetec-workspace/tree/main/docs/architecture/noetec),
+Карта кода находится в [архитектурном руководстве](https://github.com/LonelyGriffin/noetec-dev/tree/main/docs/architecture/noetec),
 а индекс документации — в [docs/README.md](README.md) (на английском).
 Требования и продуктовое планирование находятся в
-[Noetec workspace](https://github.com/LonelyGriffin/noetec-workspace). Плановые
+[репозитории разработки Noetec](https://github.com/LonelyGriffin/noetec-dev). Плановые
 задачи и milestones отслеживаются в
-[workspace Issues](https://github.com/LonelyGriffin/noetec-workspace/issues) и
+[Issues репозитория разработки](https://github.com/LonelyGriffin/noetec-dev/issues) и
 [Noetec Project](https://github.com/users/LonelyGriffin/projects/1). Сообщения об
 ошибках и предложения могут оставаться в этом репозитории — они разбираются в том
 же Project. Процесс одинаков для изменений, сделанных людьми и с помощью ИИ.
@@ -53,7 +53,7 @@ issue, а действуйте по инструкции из [SECURITY_RU.md](S
 ## Соглашения проекта
 
 - Соблюдайте требования и архитектурные обоснования в
-  [Noetec workspace](https://github.com/LonelyGriffin/noetec-workspace).
+  [репозитории разработки Noetec](https://github.com/LonelyGriffin/noetec-dev).
   О расхождении кода с принятым требованием сообщайте явно, а не изменяйте
   молча код или требование.
 - Для нового или изменённого поведения добавляйте подходящие тесты. Модульные,
@@ -134,8 +134,8 @@ dart run scripts/setup_project.dart   # устанавливает git-хук pr
 
 | Если нужно… | Читайте |
 |---|---|
-| Узнать, что такое Noetec и на какой он стадии | [README_RU.md](../README_RU.md), [ROADMAP_RU.md](https://github.com/LonelyGriffin/noetec-workspace/blob/main/docs/product/ROADMAP_RU.md) |
-| Найти, где находится та или иная часть системы | [Архитектура](https://github.com/LonelyGriffin/noetec-workspace/tree/main/docs/architecture/noetec) (на английском) |
+| Узнать, что такое Noetec и на какой он стадии | [README_RU.md](../README_RU.md), [ROADMAP_RU.md](https://github.com/LonelyGriffin/noetec-dev/blob/main/docs/product/ROADMAP_RU.md) |
+| Найти, где находится та или иная часть системы | [Архитектура](https://github.com/LonelyGriffin/noetec-dev/tree/main/docs/architecture/noetec) (на английском) |
 | Найти документацию, требования и архитектурные решения | [docs/README.md](README.md) (на английском) |
 | Выполнить остаточные ручные проверки или оформить их результаты | [Ручное тестирование](manual-testing/README.md), [наборы](manual-testing/suites.md), [шаблон отчёта](manual-testing/report-template.md) (на английском) |
 | Разобраться с релизами, версионированием и `CHANGELOG.md` | [release-process.md](release-process.md) (на английском) |

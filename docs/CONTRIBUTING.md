@@ -40,12 +40,12 @@ Use the usual GitHub flow:
 5. Address review feedback in the same branch. The repository owner reviews and
    merges PRs.
 
-See the [architecture guide](https://github.com/LonelyGriffin/noetec-workspace/tree/main/docs/architecture/noetec)
+See the [architecture guide](https://github.com/LonelyGriffin/noetec-dev/tree/main/docs/architecture/noetec)
 for the code map and [docs/README.md](README.md) for the documentation index.
 Requirements and product planning live in the
-[Noetec workspace](https://github.com/LonelyGriffin/noetec-workspace). Planned
+[Noetec development repository](https://github.com/LonelyGriffin/noetec-dev). Planned
 work and milestones are tracked in
-[workspace Issues](https://github.com/LonelyGriffin/noetec-workspace/issues) and
+[development repository Issues](https://github.com/LonelyGriffin/noetec-dev/issues) and
 the [Noetec Project](https://github.com/users/LonelyGriffin/projects/1). Bug
 reports and proposals can stay in this repository; they are triaged in the same
 Project. The same contribution workflow applies to human and AI-assisted changes.
@@ -53,7 +53,7 @@ Project. The same contribution workflow applies to human and AI-assisted changes
 ## Project conventions
 
 - Follow the requirements and architectural rationale in the
-  [Noetec workspace](https://github.com/LonelyGriffin/noetec-workspace). Report
+  [Noetec development repository](https://github.com/LonelyGriffin/noetec-dev). Report
   a conflict between code and an accepted requirement instead of silently
   changing either one.
 - Add appropriate tests for new or changed behavior. Unit/widget and non-UI
@@ -133,8 +133,8 @@ All commands run from the repo root.
 
 | You want to… | Read |
 |---|---|
-| Know what Noetec is and where it stands | [README.md](../README.md), [ROADMAP.md](https://github.com/LonelyGriffin/noetec-workspace/blob/main/docs/product/ROADMAP.md) |
-| Find where a piece of the system lives | [Architecture](https://github.com/LonelyGriffin/noetec-workspace/tree/main/docs/architecture/noetec) |
+| Know what Noetec is and where it stands | [README.md](../README.md), [ROADMAP.md](https://github.com/LonelyGriffin/noetec-dev/blob/main/docs/product/ROADMAP.md) |
+| Find where a piece of the system lives | [Architecture](https://github.com/LonelyGriffin/noetec-dev/tree/main/docs/architecture/noetec) |
 | Find documentation, requirements, and architecture decisions | [docs/README.md](README.md) |
 | Run residual manual checks or report a manual run | [Manual testing](manual-testing/README.md), [suites](manual-testing/suites.md), [report template](manual-testing/report-template.md) |
 | Releasing, versioning, and `CHANGELOG.md` | [release-process.md](release-process.md) |

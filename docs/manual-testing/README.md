@@ -2,7 +2,7 @@
 
 This catalog contains only residual checks not covered by automated tests.
 Requirements and architecture live in the
-[Noetec workspace](https://github.com/LonelyGriffin/noetec-workspace); this
+[Noetec development repository](https://github.com/LonelyGriffin/noetec-dev); this
 repository keeps the executable manual procedures.
 
 ## Automated boundary
@@ -50,7 +50,7 @@ composition is in [suites.md](suites.md), and results use
 
 Positive `Restore from recovery seed` currently restores identity and device
 registration without establishing the verified local owner trust binding
-([owner-trust recovery Issue](https://github.com/LonelyGriffin/noetec-workspace/issues/2)).
+([owner-trust recovery Issue](https://github.com/LonelyGriffin/noetec-dev/issues/2)).
 Existing positive-restore unit tests do not cover that missing trust binding.
 
 Until the dedicated fix lands:

@@ -17,11 +17,12 @@ Project instructions for coding agents, independent of the tool or platform.
 ## Where to look
 
 - [Documentation index](docs/README.md): repository guides and links to the
-  workspace. Accepted requirements govern their scope; drafts and code
-  disagreements require review, not silently rewriting requirements to match code.
-- [Noetec workspace](https://github.com/LonelyGriffin/noetec-workspace):
+  development repository. Accepted requirements govern their scope; drafts and
+  code disagreements require review, not silently rewriting requirements to match
+  code.
+- [Noetec development repository](https://github.com/LonelyGriffin/noetec-dev):
   requirements, product direction, and shared planning.
-- [Architecture](https://github.com/LonelyGriffin/noetec-workspace/tree/main/docs/architecture/noetec):
+- [Architecture](https://github.com/LonelyGriffin/noetec-dev/tree/main/docs/architecture/noetec):
   map of the current code and engineering conventions.
 - [Contributing](docs/CONTRIBUTING.md): setup, commands, tests, and GitHub workflow.
 - [Manual testing](docs/manual-testing/README.md): residual manual checks, suites,

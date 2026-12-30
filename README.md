@@ -50,15 +50,15 @@ Full environment setup is described in the [contributing guide](docs/CONTRIBUTIN
 
 ## Documentation
 
-The [Noetec workspace](https://github.com/LonelyGriffin/noetec-workspace) is the
-official place for requirements, product planning, and architecture.
+The [Noetec development repository](https://github.com/LonelyGriffin/noetec-dev)
+is the official place for requirements, product planning, and architecture.
 
-- [Roadmap](https://github.com/LonelyGriffin/noetec-workspace/blob/main/docs/product/ROADMAP.md) — project direction and release goals.
+- [Roadmap](https://github.com/LonelyGriffin/noetec-dev/blob/main/docs/product/ROADMAP.md) — project direction and release goals.
 - [Noetec Project](https://github.com/users/LonelyGriffin/projects/1) — live priorities and task status.
 - [Contributing](docs/CONTRIBUTING.md) — setup, checks, and ways to contribute.
 - [Support](docs/SUPPORT.md) — questions and feedback.
-- [Architecture](https://github.com/LonelyGriffin/noetec-workspace/tree/main/docs/architecture/noetec) — a guide to the project for developers.
-- [Documentation index](docs/README.md) — repository guides and workspace links.
+- [Architecture](https://github.com/LonelyGriffin/noetec-dev/tree/main/docs/architecture/noetec) — a guide to the project for developers.
+- [Documentation index](docs/README.md) — repository guides and development repository links.
 
 ## License
 
