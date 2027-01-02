@@ -58,7 +58,7 @@ void main() {
 
     for (var cycle = 1; cycle <= 3; cycle++) {
       final marker = 'cycle $cycle';
-      await tester.tap(findEditorBlock());
+      await ensureEditorFocused(tester);
       await enterTextViaIme(tester, marker);
       await pumpUntilBranchDurable(tester);
       expect(journalContains(vaultRoot, marker), isFalse);
