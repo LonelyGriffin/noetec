@@ -11,7 +11,7 @@ import 'package:noetec/entity/page/block/text/text_format.dart';
 class TextSegment {
   final String text;
 
-  /// Wire members this version does not interpret, retained verbatim so a
+  /// Wire members the current contract does not interpret, retained verbatim so a
   /// signed payload survives a decode→encode pass unchanged. Always empty for
   /// segments created by the editor itself.
   final Map<String, dynamic> extraFields;

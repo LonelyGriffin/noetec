@@ -11,7 +11,7 @@ import 'package:noetec/systems/user_device_system/user_device_controller.dart';
 import '../../../helpers/security_fixtures.dart';
 import '../../../helpers/user_device_harness.dart';
 
-/// User-facing controller behavior that remains valid for sync-security-v3:
+/// User-facing controller behavior that remains valid for sync-security:
 /// refresh, rename, revoke, recovery-secret display, vault-close reset, and
 /// authorized restore. Device revocation is not independent user-key
 /// revocation, and a bare public key never authorizes participation.

@@ -8,7 +8,7 @@ import 'package:noetec/entity/sync_tx/order_keys.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
 import 'package:noetec/systems/storage_engine/page_materializer.dart';
-import 'package:noetec/systems/sync_v3_system/merge_state.dart';
+import 'package:noetec/systems/sync_system/merge_state.dart';
 
 /// Read-only page catalog and affected-page computation over materialized
 /// [MergeState]. Stateless: the caller supplies the readable state so a

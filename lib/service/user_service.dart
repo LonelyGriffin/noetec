@@ -73,7 +73,7 @@ Uint8List _hexToBytes(String hex) {
   return bytes;
 }
 
-/// Manages the local, vault-scoped user identity for a vault (decisions-rationale.md §Vault-scoped user keys and signed device registries, openspec/reference/sync-security-v3.md §2).
+/// Manages the local, vault-scoped user identity for a vault (decisions-rationale.md §Vault-scoped user keys and signed device registries, openspec/reference/sync-security.md §2).
 ///
 /// Responsibilities:
 /// - Create an identity: 32 random bytes → 24-word BIP39 mnemonic (backup) →
@@ -83,7 +83,7 @@ Uint8List _hexToBytes(String hex) {
 ///   same identity key as creation). Restore is rejected when the seed is
 ///   already bound to a different vault on this device (§2).
 /// - Persist the public identity to `.noetec/identity.json` (non-synced;
-///   v2 shape: `userId`, `name`, `publicKey` — no role/authorization fields).
+///   current shape: `userId`, `name`, `publicKey` — no role/authorization fields).
 /// - Keep the seed and identity private key in flutter_secure_storage only.
 abstract interface class IUserService {
   /// The identity currently loaded for the active vault, if any.
@@ -106,7 +106,7 @@ abstract interface class IUserService {
   ///
   /// Throws [StateError] when the seed behind [mnemonic] is already bound to
   /// a **different** vault on this device: keys MUST NOT be reused between
-  /// vaults (openspec/reference/sync-security-v3.md §2). The vault-scoped binding is kept in secure
+  /// vaults (openspec/reference/sync-security.md §2). The vault-scoped binding is kept in secure
   /// storage (see [_persistIdentity]) and is local, non-synced state.
   Future<UserIdentity> restoreIdentity(String vaultRootPath, String vaultId, String mnemonic, {String? userId});
 
@@ -117,7 +117,7 @@ abstract interface class IUserService {
   /// resolvable only when the identity currently loaded for the active vault
   /// (see [loadIdentity]/[currentIdentity]) is that user — a user signs only
   /// their own authority scope (the owner signs `users.json`, a user signs
-  /// their device file, openspec/reference/sync-security-v3.md §5/§7).
+  /// their device file, openspec/reference/sync-security.md §5/§7).
   ///
   /// Callers must have loaded the identity for the active vault earlier in
   /// the same flow; the check is against the in-memory [currentIdentity], so
@@ -183,7 +183,7 @@ class UserServiceImpl implements IUserService {
     return _persistIdentity(vaultRootPath, vaultId, entropy: entropy, userId: resolvedUserId, name: existing?.name ?? 'Restored User');
   }
 
-  /// Vault-scoping guard (openspec/reference/sync-security-v3.md §2): the seed behind [entropy]
+  /// Vault-scoping guard (openspec/reference/sync-security.md §2): the seed behind [entropy]
   /// must not be restored into a vault other than the one it is already bound
   /// to on this device.
   ///
@@ -198,7 +198,7 @@ class UserServiceImpl implements IUserService {
     if (boundVaultId != null && boundVaultId != vaultId) {
       throw StateError(
         'this recovery seed is already bound to vault "$boundVaultId" on this device; '
-        'sync-security-v3 §2 forbids reusing a vault key between vaults',
+        'sync-security §2 forbids reusing a vault key between vaults',
       );
     }
   }

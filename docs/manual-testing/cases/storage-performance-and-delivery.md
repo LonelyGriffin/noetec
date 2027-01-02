@@ -38,10 +38,10 @@ non-head values and full changes are absent from merge state.
 Regression tests for delivery/rotation/bind/gap/frontier behavior:
 
 ```bash
-flutter test test/lib/systems/sync_v3_system/delivery_and_rotation_test.dart
-flutter test test/lib/systems/sync_v3_system/warm_restart_test.dart
-flutter test test/lib/systems/sync_v3_system/sync_pipeline_test.dart
-flutter test test/lib/systems/stream_v3_system/verified_stream_reader_test.dart
+flutter test test/lib/systems/sync_system/delivery_and_rotation_test.dart
+flutter test test/lib/systems/sync_system/warm_restart_test.dart
+flutter test test/lib/systems/sync_system/sync_pipeline_test.dart
+flutter test test/lib/systems/stream_system/verified_stream_reader_test.dart
 ```
 
 ## Journal-only measurement (2026-12-20)

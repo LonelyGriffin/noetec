@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Incremental index apply (decisions-rationale.md §Local writer state and rebuildable index, openspec/reference/sync-transactions-v3.md §11): a local save
+// Incremental index apply (decisions-rationale.md §Local writer state and rebuildable index, openspec/reference/sync-transactions.md §11): a local save
 // and a sync round's merged suffix update ONLY the affected rows of the
 // derived index and the normalized merge-state cache — never the whole
 // history. These tests pin the contract:
@@ -23,13 +23,13 @@ import 'package:noetec/service/strict_json.dart';
 import 'package:noetec/systems/index_system/index_models.dart';
 import 'package:noetec/systems/index_system/index_store.dart';
 import 'package:noetec/systems/index_system/index_system.dart';
-import 'package:noetec/systems/sync_v3_system/merge_engine.dart';
-import 'package:noetec/systems/sync_v3_system/merge_state.dart';
-import 'package:noetec/systems/sync_v3_system/merge_state_codec.dart';
+import 'package:noetec/systems/sync_system/merge_engine.dart';
+import 'package:noetec/systems/sync_system/merge_state.dart';
+import 'package:noetec/systems/sync_system/merge_state_codec.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
-import '../sync_v3_system/sync_v3_harness.dart';
+import '../sync_system/sync_harness.dart';
 
 String _snapshotOf(MergeState state) => writeStrictJsonString(state.canonicalSnapshot(includeCoveredMetadata: false));
 

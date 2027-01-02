@@ -52,7 +52,7 @@ enum OnboardingErrorReason {
   /// The operation is owner-only and the local user is not the owner.
   notOwner,
 
-  /// A different owner key is already trusted for this vault (openspec/reference/sync-security-v3.md §2).
+  /// A different owner key is already trusted for this vault (openspec/reference/sync-security.md §2).
   ownerKeyConflict,
 
   /// No trust store is configured on this device.
@@ -88,7 +88,7 @@ final class OnboardingError extends StateError {
 /// The outcome of [IOnboardingService.createVaultOnboarding]: the created
 /// owner identity, the 24-word BIP39 backup of the identity seed (shown once,
 /// decisions-rationale.md §Vault-scoped user keys and signed device registries), the local device, and the two registry files the flow wrote
-/// (openspec/reference/sync-security-v3.md §3.1: vault creation establishes the owner user, its
+/// (openspec/reference/sync-security.md §3.1: vault creation establishes the owner user, its
 /// vault-specific key, and the owner's initial active device as signed
 /// bootstrap state).
 final class CreateVaultResult {
@@ -135,7 +135,7 @@ final class RestoreResult {
 }
 
 /// An individual invitation the owner created for one participant
-/// (openspec/reference/sync-security-v3.md §3.2 step 1).
+/// (openspec/reference/sync-security.md §3.2 step 1).
 final class OwnerInvitation {
   const OwnerInvitation({required this.id, required this.participantName, required this.payload});
 
@@ -187,7 +187,7 @@ final class ParticipantJoinResult {
 /// [OnboardingErrorReason]) when no vault is open or a flow precondition
 /// fails.
 ///
-/// Flows (openspec/reference/sync-security-v3.md §3, decisions-rationale.md §Vault-scoped user keys and signed device registries):
+/// Flows (openspec/reference/sync-security.md §3, decisions-rationale.md §Vault-scoped user keys and signed device registries):
 /// - [createVaultOnboarding] — vault creation: generate the owner identity +
 ///   the first device, write `users.json` (owner record, owner-signed) and
 ///   `devices/<ownerId>.json` (first device record, user-signed), and return
@@ -437,8 +437,8 @@ class OnboardingServiceImpl implements IOnboardingService {
       // and metadata only — devices carry no key material (§2).
       final deviceRegistry = await _registry.addDevice(deviceId: device.uuid, name: deviceName ?? device.name);
 
-      // Local trust root (openspec/reference/sync-security-v3.md §2, §5): the creator pins the
-      // owner key it just derived. Sync v3 rounds fail closed without it.
+      // Local trust root (openspec/reference/sync-security.md §2, §5): the creator pins the
+      // owner key it just derived. Sync rounds fail closed without it.
       await trustStore.establishKey(root, kVaultOwnerKeyId, created.identity.publicKey);
 
       _log.info('Onboarded owner ${created.identity.userId} with device ${device.uuid}');
@@ -565,7 +565,7 @@ class OnboardingServiceImpl implements IOnboardingService {
     if (existingUsers == null) {
       throw OnboardingError(
         OnboardingErrorReason.usersRegistryMissing,
-        'this vault has no users.json; a recovery seed only restores a device of an authorized user (sync-security-v3 §3.3)',
+        'this vault has no users.json; a recovery seed only restores a device of an authorized user (sync-security §3.3)',
       );
     }
     String? resolvedUserId;
@@ -674,7 +674,7 @@ class OnboardingServiceImpl implements IOnboardingService {
     }
     final pinned = (await trustStore.pinnedKeys(root))[kVaultOwnerKeyId];
     if (pinned != null && pinned != wire.ownerKey) {
-      // openspec/reference/sync-security-v3.md §2: the stored key stays authoritative; a conflicting
+      // openspec/reference/sync-security.md §2: the stored key stays authoritative; a conflicting
       // invitation is a substitution attempt, not a silent re-bind.
       throw OnboardingError(OnboardingErrorReason.ownerKeyConflict, 'a different owner key is already trusted for this vault');
     }
@@ -719,7 +719,7 @@ class OnboardingServiceImpl implements IOnboardingService {
       // memory via `createIdentity` above).
       final privateKey = await _userService.identityPrivateKeyFor(vault.id, created.identity.userId);
       final requestUnsigned = <String, dynamic>{
-        'v': 2,
+        'v': 'dev',
         'vault': vault.id,
         'inv': wire.invitationId,
         'sec': wire.secret,
@@ -836,7 +836,7 @@ class OnboardingServiceImpl implements IOnboardingService {
 
   // --- Invitation wire helpers (implementation-defined representation, §3.2) --
 
-  /// The unsigned wire fields of an invitation payload (v2).
+  /// The unsigned wire fields of an invitation payload.
   Map<String, dynamic> _invitationWire({
     required String vaultId,
     required String invitationId,
@@ -844,16 +844,19 @@ class OnboardingServiceImpl implements IOnboardingService {
     required String participantName,
     required String ownerUserId,
     required String ownerKey,
-  }) => {'v': 2, 'vault': vaultId, 'inv': invitationId, 'sec': secret, 'pn': participantName, 'ou': ownerUserId, 'ok': ownerKey};
+  }) => {'v': 'dev', 'vault': vaultId, 'inv': invitationId, 'sec': secret, 'pn': participantName, 'ou': ownerUserId, 'ok': ownerKey};
 
   Map<String, dynamic> _decodeWireMap(String payload, String what) {
     final Map<String, dynamic> map;
     try {
-      final decoded = canonicalJson.decode(base64UrlDecode(payload.trim()));
+      final decoded = canonicalJson.decode(base64UrlDecode(payload));
       if (decoded is! Map || decoded.keys.any((key) => key is! String)) {
         throw const FormatException('payload is not a JSON object');
       }
       map = decoded.cast<String, dynamic>();
+      if (base64UrlEncodeNoPad(canonicalJson.encode(map)) != payload) {
+        throw const FormatException('payload is not byte-canonical base64url JSON');
+      }
     } on FormatException catch (e) {
       throw ArgumentError.value(what, what, 'malformed $what (expected base64url canonical JSON): $e');
     }
@@ -869,7 +872,7 @@ class OnboardingServiceImpl implements IOnboardingService {
   }
 
   /// A required 32-byte base64url Ed25519 public key field (§2).
-  String _wirePublicKey(Map<String, dynamic> map, String key, String what) => _normalizeIdentityKey(_wireString(map, key, what));
+  String _wirePublicKey(Map<String, dynamic> map, String key, String what) => _validateIdentityKey(_wireString(map, key, what));
 
   /// A required 64-byte base64url Ed25519 signature field (§2).
   String _wireSignature(Map<String, dynamic> map, String what) {
@@ -890,8 +893,8 @@ class OnboardingServiceImpl implements IOnboardingService {
   /// a malformed payload (fail closed, before any state is touched).
   ({String vaultId, String invitationId, String secret, String ownerKey, String signature, Map<String, dynamic> unsigned}) _decodeInvitation(String payload) {
     final map = _decodeWireMap(payload, 'invitation');
-    if (map['v'] != 2) {
-      throw ArgumentError.value(map['v'], 'v', 'unsupported invitation version');
+    if (map['v'] != 'dev') {
+      throw ArgumentError.value(map['v'], 'v', 'unsupported invitation marker (expected "dev")');
     }
     final vaultId = _wireString(map, 'vault', 'invitation');
     final invitationId = _wireString(map, 'inv', 'invitation');
@@ -900,7 +903,7 @@ class OnboardingServiceImpl implements IOnboardingService {
     final ownerUserId = _wireString(map, 'ou', 'invitation');
     final ownerKey = _wirePublicKey(map, 'ok', 'invitation');
     final signature = _wireSignature(map, 'invitation');
-    final unsigned = <String, dynamic>{'v': 2, 'vault': vaultId, 'inv': invitationId, 'sec': secret, 'pn': participantName, 'ou': ownerUserId, 'ok': ownerKey};
+    final unsigned = <String, dynamic>{'v': 'dev', 'vault': vaultId, 'inv': invitationId, 'sec': secret, 'pn': participantName, 'ou': ownerUserId, 'ok': ownerKey};
     return (vaultId: vaultId, invitationId: invitationId, secret: secret, ownerKey: ownerKey, signature: signature, unsigned: unsigned);
   }
 
@@ -910,8 +913,8 @@ class OnboardingServiceImpl implements IOnboardingService {
     String requestPayload,
   ) {
     final map = _decodeWireMap(requestPayload, 'join request');
-    if (map['v'] != 2) {
-      throw ArgumentError.value(map['v'], 'v', 'unsupported join-request version');
+    if (map['v'] != 'dev') {
+      throw ArgumentError.value(map['v'], 'v', 'unsupported join-request marker (expected "dev")');
     }
     final vaultId = _wireString(map, 'vault', 'join request');
     final invitationId = _wireString(map, 'inv', 'join request');
@@ -920,7 +923,7 @@ class OnboardingServiceImpl implements IOnboardingService {
     final publicKey = _wirePublicKey(map, 'key', 'join request');
     final userName = _wireString(map, 'name', 'join request');
     final signature = _wireSignature(map, 'join request');
-    final unsigned = <String, dynamic>{'v': 2, 'vault': vaultId, 'inv': invitationId, 'sec': secret, 'uid': userId, 'key': publicKey, 'name': userName};
+    final unsigned = <String, dynamic>{'v': 'dev', 'vault': vaultId, 'inv': invitationId, 'sec': secret, 'uid': userId, 'key': publicKey, 'name': userName};
     return (vaultId: vaultId, invitationId: invitationId, secret: secret, userId: userId, publicKey: publicKey, userName: userName, signature: signature, unsigned: unsigned);
   }
 
@@ -943,9 +946,9 @@ class OnboardingServiceImpl implements IOnboardingService {
     }
   }
 
-  /// Normalizes a foreign Ed25519 identity key to base64url without padding
-  /// (§2.1). Throws [ArgumentError] when the input is not a 32-byte key.
-  String _normalizeIdentityKey(String publicKeyBase64Url) {
+  /// Validates an exact, unpadded base64url Ed25519 identity key (§2).
+  /// Throws [ArgumentError] when the input is not a canonical 32-byte key.
+  String _validateIdentityKey(String publicKeyBase64Url) {
     final List<int> bytes;
     try {
       bytes = base64UrlDecode(publicKeyBase64Url);
@@ -955,10 +958,10 @@ class OnboardingServiceImpl implements IOnboardingService {
     if (bytes.length != 32) {
       throw ArgumentError.value(bytes.length, 'publicKeyBase64Url', 'an Ed25519 public key must be 32 bytes');
     }
-    return base64UrlEncodeNoPad(bytes);
+    return publicKeyBase64Url;
   }
 
-  /// Reads `.sync/users.json` structurally (v2 wire, no signature
+  /// Reads `.sync/users.json` structurally (current development wire, no signature
   /// verification): null when absent or malformed.
   ///
   /// Used by [restoreFromSeed] to resolve the restored user's id by public

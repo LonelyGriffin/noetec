@@ -15,7 +15,7 @@ import 'package:noetec/view/widgets/content_panel/settings_panel.dart';
 import '../../../../helpers/user_device_harness.dart';
 
 /// Widget suite for storage-independent settings behavior under
-/// sync-security-v3: owner and device management, authorized recovery, and
+/// sync-security: owner and device management, authorized recovery, and
 /// individual owner-confirmed invitations. Shared contents do not establish an
 /// owner, a bare public key does not authorize participation, and invitation
 /// transport/wording is deliberately outside these assertions.
@@ -152,12 +152,12 @@ void main() {
     final (h, _) = await _pumpSettings(tester);
     expect(h.controller.isOperatorOwner, isTrue);
 
-    // Open the user action; under sync v3, enrollment is an owner-confirmed
+    // Open the user action; under sync, enrollment is an owner-confirmed
     // trusted invitation, so no bare-public-key form may appear.
     await tester.tap(find.byTooltip('Add user'));
     await tester.pumpAndSettle();
 
-    // openspec/reference/sync-security-v3.md §3.2: enrollment requires a trusted invitation
+    // openspec/reference/sync-security.md §3.2: enrollment requires a trusted invitation
     // confirmed by the owner; a public-key form alone does not authorize
     // participation. The owner-side action offered instead is the individual
     // invitation creation (§3.2 step 1).
@@ -232,11 +232,11 @@ void main() {
     testWidgets('no first-opener "Become the owner" bootstrap is offered (§3.1)', (tester) async {
       await _pumpBareSettings(tester);
 
-      // Under sync v3 the owner is established when the vault is created (§3.1);
+      // Under sync the owner is established when the vault is created (§3.1);
       // a vault without an established owner is not a reachable state, and
       // shared-folder contents MUST NOT establish one (§2) — so no bootstrap
       // affordance may exist.
-      // openspec/reference/sync-security-v3.md §3.1/§2: owner at vault creation; no first-opener
+      // openspec/reference/sync-security.md §3.1/§2: owner at vault creation; no first-opener
       // "Become the owner" path.
       expect(find.text('Become the owner'), findsNothing);
     });

@@ -13,9 +13,9 @@ import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
 import 'package:noetec/systems/index_system/index_models.dart';
 import 'package:noetec/systems/index_system/merge_state_indexer.dart';
-import 'package:noetec/systems/sync_v3_system/block_schema_registry.dart';
-import 'package:noetec/systems/sync_v3_system/merge_engine.dart';
-import 'package:noetec/systems/sync_v3_system/merge_state.dart';
+import 'package:noetec/systems/sync_system/block_schema_registry.dart';
+import 'package:noetec/systems/sync_system/merge_engine.dart';
+import 'package:noetec/systems/sync_system/merge_state.dart';
 
 void main() {
   final stream = StreamId.parse('11111111-2222-3333-4444-555555555555--aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee');

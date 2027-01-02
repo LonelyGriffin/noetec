@@ -64,6 +64,29 @@ issue, а действуйте по инструкции из [SECURITY_RU.md](S
 - Никаких `print()` в продакшен-коде — используйте `package:logging`.
 - При изменении поведения, форматов или архитектурных решений обновляйте затронутую документацию.
 
+### Development-контракт до RC
+
+- До первого release candidate изменяйте внутренние протоколы и форматы на месте.
+  В одном согласованном изменении обновляйте требования, документацию, тесты,
+  fixtures, golden vectors и существующие переводы. Не вводите числовые версии
+  компонентов или migration, downgrade, dual-reader, legacy negotiation и fallback
+  для superseded development-данных.
+- Если JSON wire/cache envelope требует маркер, используйте строго `"v": "dev"`.
+  Новые SQLite-базы writer/index используют фиксированный
+  `PRAGMA user_version = 0` и полную структурную валидацию вместо доверия только
+  к номеру версии.
+- Отклоняйте invalid/unsupported development-ввод без изменения источника. Никогда
+  автоматически не удаляйте и не мигрируйте незаменяемый writer state; пересоздавать
+  можно только disposable index и кэши.
+- При каждом изменении merge-семантики явно инвалидируйте затронутые
+  development-кэши, даже если declarations и `v: dev` не изменились. Выполните
+  проверенный путь deletion/rebuild индекса и проверьте cold/warm equivalence.
+  Одинаковые declarations и маркер не доказывают совпадение семантики разных builds.
+- Release-маркеры, compatibility, migration и downgrade policy требуют отдельного
+  решения владельца до RC. Semver пакета приложения, версии зависимостей и внешних
+  стандартов, value-version identities, registry revisions, generations и fixture
+  IDs не являются версиями форматов компонентов.
+
 ## Проверки
 
 Для изменений кода:

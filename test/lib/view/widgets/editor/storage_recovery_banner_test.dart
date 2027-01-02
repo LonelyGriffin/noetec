@@ -12,7 +12,7 @@ import 'package:noetec/service/crypto_service.dart';
 import 'package:noetec/service/hlc_service.dart';
 import 'package:noetec/service/id_service.dart';
 import 'package:noetec/systems/index_system/index_system.dart';
-import 'package:noetec/systems/sync_v3_system/vault_runtime_adapter.dart';
+import 'package:noetec/systems/sync_system/vault_runtime_adapter.dart';
 import 'package:noetec/view/widgets/editor_area.dart';
 
 import '../../../../helpers/test_fakes.dart';

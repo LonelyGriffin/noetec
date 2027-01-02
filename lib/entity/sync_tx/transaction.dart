@@ -3,8 +3,8 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Vault-wide sync v3 transaction envelope and change model
-// (openspec/reference/sync-transactions-v3.md §3–§7). Values are complete state,
+// Vault-wide sync transaction envelope and change model
+// (openspec/reference/sync-transactions.md §3–§7). Values are complete state,
 // never patches. Unknown members are retained verbatim in [extension] so the
 // signed bytes survive a decode→encode pass (§2, §3); [extension] MUST NOT
 // use members owned by the schema — the constructors reject collisions so a
@@ -13,7 +13,7 @@
 import 'package:noetec/entity/sync_tx/order_keys.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 
-/// Thrown when a transaction or change violates the v3 contract.
+/// Thrown when a transaction or change violates the current development contract.
 /// [TransactionSupportException] marks a transaction whose required semantics
 /// are unknown or unsupported: it MUST NOT be partially applied (§3).
 class TransactionFormatException extends FormatException {
@@ -461,14 +461,14 @@ void validateSyncChangeSet(List<TxChange> changes) {
 final class SyncTransaction {
   SyncTransaction({required this.streamId, required this.seq, required this.hlcKey, this.parents = const [], this.changes = const [], Map<String, Object?> extension = const {}})
     : txId = TransactionId(streamId, seq),
-      extension = _checkedExtension(extension, const {'format', 'version', 'stream', 'seq', 'txId', 'hlc', 'parents', 'changes'}, 'transaction') {
+      extension = _checkedExtension(extension, const {'format', 'v', 'stream', 'seq', 'txId', 'hlc', 'parents', 'changes'}, 'transaction') {
     if (hlcKey.isEmpty) {
       throw ArgumentError.value(hlcKey, 'hlcKey', 'must not be empty');
     }
   }
 
   static const String formatName = 'noetec.transaction';
-  static const int formatVersion = 3;
+  static const String formatMarker = 'dev';
 
   /// Extension member that marks a transaction with an empty `changes` array
   /// as an explicitly defined protocol marker (§3); any other empty
@@ -488,7 +488,7 @@ final class SyncTransaction {
 
   Map<String, Object?> toJson() => {
     'format': formatName,
-    'version': formatVersion,
+    'v': formatMarker,
     'stream': streamId.canonical,
     'seq': seq,
     'txId': txId.canonical,

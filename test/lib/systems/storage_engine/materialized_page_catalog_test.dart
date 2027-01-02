@@ -6,10 +6,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/systems/storage_engine/materialized_page_catalog.dart';
-import 'package:noetec/systems/sync_v3_system/merge_engine.dart';
-import 'package:noetec/systems/sync_v3_system/merge_state.dart';
+import 'package:noetec/systems/sync_system/merge_engine.dart';
+import 'package:noetec/systems/sync_system/merge_state.dart';
 
-import '../sync_v3_system/sync_v3_harness.dart';
+import '../sync_system/sync_harness.dart';
 
 void main() {
   final engine = MergeEngine();

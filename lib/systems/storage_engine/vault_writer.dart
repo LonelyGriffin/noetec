@@ -30,8 +30,8 @@ import 'package:noetec/service/id_service.dart';
 import 'package:noetec/service/trust_store.dart';
 import 'package:noetec/service/user_service.dart';
 import 'package:noetec/systems/index_system/index_models.dart';
-import 'package:noetec/systems/persistence_system/v3/branch_wal_record.dart';
-import 'package:noetec/systems/persistence_system/v3/writer_state_store.dart';
+import 'package:noetec/systems/persistence_system/branch_wal_record.dart';
+import 'package:noetec/systems/persistence_system/writer_state_store.dart';
 import 'package:noetec/systems/registry_system/registry_models.dart';
 import 'package:noetec/systems/registry_system/registry_service_port.dart';
 import 'package:noetec/systems/storage_engine/materialized_page_catalog.dart';
@@ -41,25 +41,25 @@ import 'package:noetec/systems/storage_engine/page_materializer.dart';
 import 'package:noetec/systems/storage_engine/storage_ports.dart';
 import 'package:noetec/systems/storage_engine/vault_publication_coordinator.dart';
 import 'package:noetec/systems/storage_engine/vault_segment_rotation.dart';
-import 'package:noetec/systems/stream_v3_system/segment_codec.dart';
-import 'package:noetec/systems/stream_v3_system/segment_file_publisher.dart';
-import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
-import 'package:noetec/systems/stream_v3_system/stream_positions.dart';
-import 'package:noetec/systems/stream_v3_system/verified_stream_reader.dart';
-import 'package:noetec/systems/sync_v3_system/blob_publication.dart';
-import 'package:noetec/systems/sync_v3_system/blob_store.dart';
-import 'package:noetec/systems/sync_v3_system/block_schema_registry.dart';
-import 'package:noetec/systems/sync_v3_system/journal_causal_history.dart';
-import 'package:noetec/systems/sync_v3_system/merge_engine.dart';
-import 'package:noetec/systems/sync_v3_system/merge_state.dart';
-import 'package:noetec/systems/sync_v3_system/outbox_segment_publisher.dart';
-import 'package:noetec/systems/sync_v3_system/save_transaction_builder.dart';
-import 'package:noetec/systems/sync_v3_system/sync_area_watcher.dart';
-import 'package:noetec/systems/sync_v3_system/sync_authorization.dart';
-import 'package:noetec/systems/sync_v3_system/sync_discovery.dart';
-import 'package:noetec/systems/sync_v3_system/sync_pipeline.dart';
-import 'package:noetec/systems/sync_v3_system/sync_rebuild.dart';
-import 'package:noetec/systems/sync_v3_system/sync_transport.dart';
+import 'package:noetec/systems/stream_system/segment_codec.dart';
+import 'package:noetec/systems/stream_system/segment_file_publisher.dart';
+import 'package:noetec/systems/stream_system/segment_owner_writer.dart';
+import 'package:noetec/systems/stream_system/stream_positions.dart';
+import 'package:noetec/systems/stream_system/verified_stream_reader.dart';
+import 'package:noetec/systems/sync_system/blob_publication.dart';
+import 'package:noetec/systems/sync_system/blob_store.dart';
+import 'package:noetec/systems/sync_system/block_schema_registry.dart';
+import 'package:noetec/systems/sync_system/journal_causal_history.dart';
+import 'package:noetec/systems/sync_system/merge_engine.dart';
+import 'package:noetec/systems/sync_system/merge_state.dart';
+import 'package:noetec/systems/sync_system/outbox_segment_publisher.dart';
+import 'package:noetec/systems/sync_system/save_transaction_builder.dart';
+import 'package:noetec/systems/sync_system/sync_area_watcher.dart';
+import 'package:noetec/systems/sync_system/sync_authorization.dart';
+import 'package:noetec/systems/sync_system/sync_discovery.dart';
+import 'package:noetec/systems/sync_system/sync_pipeline.dart';
+import 'package:noetec/systems/sync_system/sync_rebuild.dart';
+import 'package:noetec/systems/sync_system/sync_transport.dart';
 import 'package:path/path.dart' as p;
 
 /// Lifecycle of the bound vault runtime.
@@ -169,7 +169,7 @@ final class _BindRequest {
   bool superseded = false;
 }
 
-/// Local performance policy — segment rotation (openspec/reference/sync-transactions-v3.md §8;
+/// Local performance policy — segment rotation (openspec/reference/sync-transactions.md §8;
 /// closing thresholds are local performance policy, not part of the security
 /// contract). Without rotation every save re-serializes and re-seals the whole
 /// growing active file (~210 ms at 1 MB on Windows), so the active segment is
@@ -423,7 +423,7 @@ class VaultWriter implements MaterializedPageSource {
   final ObservableValue<List<String>> lastFailures = ObservableValue(const []);
 
   /// Blob references whose objects have not arrived yet: a waiting state
-  /// (content-addressed-blobs-v1 §5), re-requested on every round.
+  /// (content-addressed-blobs §5), re-requested on every round.
   final ObservableValue<List<BlobReference>> waitingBlobs = ObservableValue(const []);
 
   final ObservableValue<List<FieldConflict>> fieldConflicts = ObservableValue(const []);
@@ -610,7 +610,7 @@ class VaultWriter implements MaterializedPageSource {
       } on Object catch (error, stackTrace) {
         await _cleanupFailedBind();
         if (!_isBindActive(request)) return;
-        _log.severe('failed to bind the sync v3 runtime for ${vault.rootPath}', error, stackTrace);
+        _log.severe('failed to bind the sync runtime for ${vault.rootPath}', error, stackTrace);
         status.value = VaultRuntimeStatus.error;
         writerStateRecoveryRequired.value = false;
         recoveryError.value = 'Failed to initialize local storage: $error';
@@ -1358,12 +1358,12 @@ class VaultWriter implements MaterializedPageSource {
 
   Future<SavePublication> publishSave({required List<TxChange> changes, required List<String> affectedBlockIds, List<RequiredBlob> requiredBlobs = const [], TransactionId? txId}) {
     if (!_canAcceptPublicSave) {
-      return Future<SavePublication>.error(StateError('sync v3 runtime is not ready for saves (status: ${status.value.name})'));
+      return Future<SavePublication>.error(StateError('sync runtime is not ready for saves (status: ${status.value.name})'));
     }
     final generation = _bindGeneration;
     return _enqueueStateMutation(generation, () {
       if (!_canAcceptPublicSave) {
-        throw StateError('sync v3 runtime is no longer ready for saves');
+        throw StateError('sync runtime is no longer ready for saves');
       }
       return _publishSave(changes: changes, affectedBlockIds: affectedBlockIds, requiredBlobs: requiredBlobs, txId: txId);
     });
@@ -1390,7 +1390,7 @@ class VaultWriter implements MaterializedPageSource {
     final privateKey = _privateKey;
     final vaultRoot = _vaultRoot;
     if (store == null || streamId == null || privateKey == null || vaultRoot == null) {
-      throw StateError('sync v3 runtime is not bound to a vault');
+      throw StateError('sync runtime is not bound to a vault');
     }
     if (!_index.isBound) {
       await _index.ready;

@@ -63,6 +63,29 @@ Project. The same contribution workflow applies to human and AI-assisted changes
 - No `print()` in production code — use `package:logging`.
 - Update affected documentation when behavior, formats, or architectural decisions change.
 
+### Pre-RC development contract
+
+- Before the first release candidate, change internal protocols and formats in
+  place. Update requirements, documentation, tests, fixtures, golden vectors, and
+  existing translations in the same coherent change. Do not introduce numeric
+  component versions or development migration, downgrade, dual-reader, legacy
+  negotiation, or fallback paths.
+- Where a JSON wire or cache envelope needs a marker, require exactly
+  `"v": "dev"`. New writer/index SQLite databases use fixed
+  `PRAGMA user_version = 0` together with complete structural validation rather
+  than version-only confidence.
+- Reject invalid or unsupported development input generically without modifying
+  its source. Never automatically delete or migrate irreplaceable writer state;
+  rebuild only disposable indexes and caches.
+- Explicitly invalidate affected development caches whenever merge semantics
+  change, even when declarations and `v: dev` remain identical. Exercise the
+  tested index deletion/rebuild path and verify cold/warm equivalence. Identical
+  declarations and marker are not proof of cross-build implementation semantics.
+- Release format markers, compatibility, migration, and downgrade policy require
+  a separate owner decision before RC. Application package semver, dependency
+  versions, external standards, value-version identities, registry revisions,
+  generations, and fixture IDs are not component-format versions.
+
 ## Checks
 
 For code changes:

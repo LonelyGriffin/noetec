@@ -18,7 +18,7 @@ import 'package:noetec/service/id_service.dart';
 import 'package:noetec/systems/index_system/index_system.dart';
 import 'package:noetec/systems/page_system/page_system.dart';
 import 'package:noetec/systems/persistence_system/persistence_system.dart';
-import 'package:noetec/systems/sync_v3_system/vault_runtime_adapter.dart';
+import 'package:noetec/systems/sync_system/vault_runtime_adapter.dart';
 import 'package:noetec/systems/user_input_system/user_input_service.dart';
 import 'package:noetec/view/widgets/editor/text_block_render_widget.dart';
 import 'package:noetec/view/widgets/editor_area.dart';

@@ -8,8 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:noetec/entity/page/page.dart';
 import 'package:noetec/systems/page_system/page_system.dart';
 import 'package:noetec/systems/persistence_system/persistence_system.dart';
-import 'package:noetec/systems/sync_v3_system/merge_state.dart';
-import 'package:noetec/systems/sync_v3_system/vault_runtime_adapter.dart';
+import 'package:noetec/systems/sync_system/merge_state.dart';
+import 'package:noetec/systems/sync_system/vault_runtime_adapter.dart';
 import 'package:noetec/view/widgets/editor/page_editor_widget.dart';
 import 'package:watch_it/watch_it.dart';
 

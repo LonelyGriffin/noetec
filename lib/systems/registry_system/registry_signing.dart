@@ -11,7 +11,7 @@ import 'registry_models.dart';
 import 'registry_record.dart';
 
 /// Resolves a user's base64url Ed25519 **vault-specific** public key for
-/// registry verification (openspec/reference/sync-security-v3.md §5, §7).
+/// registry verification (openspec/reference/sync-security.md §5, §7).
 ///
 /// The locally trusted owner key is the root of trust and is vault-scoped
 /// local state that MUST NOT be synced (§2); other users' current keys
@@ -47,7 +47,7 @@ final class RegistryVerificationResult {
   final List<RegistryVerificationIssue> issues;
 }
 
-/// Signs and verifies the two registry files (openspec/reference/sync-security-v3.md §5, §7).
+/// Signs and verifies the two registry files (openspec/reference/sync-security.md §5, §7).
 ///
 /// The signing input is the plain canonical JSON of the unsigned object —
 /// **without** a document path — so:
@@ -88,7 +88,7 @@ class RegistrySigning {
       final signature = await _crypto.sign(ownerPrivateKey, _recordInput(user));
       signedUsers.add(_userWithSignature(user, signature));
     }
-    final unsignedFile = UserRegistry(version: file.version, revision: file.revision, parent: file.parent, ownerUserId: file.ownerUserId, users: signedUsers, signature: '');
+    final unsignedFile = UserRegistry(revision: file.revision, parent: file.parent, ownerUserId: file.ownerUserId, users: signedUsers, signature: '');
     final fileSignature = await _crypto.sign(ownerPrivateKey, _userFileInput(unsignedFile));
     return unsignedFile.withFileSignature(fileSignature);
   }
@@ -134,7 +134,7 @@ class RegistrySigning {
       final signature = await _crypto.sign(userPrivateKey, _recordInput(device));
       signedDevices.add(_deviceWithSignature(device, signature));
     }
-    final unsignedFile = DeviceRegistry(version: file.version, revision: file.revision, parent: file.parent, userId: file.userId, devices: signedDevices, signature: '');
+    final unsignedFile = DeviceRegistry(revision: file.revision, parent: file.parent, userId: file.userId, devices: signedDevices, signature: '');
     final fileSignature = await _crypto.sign(userPrivateKey, _deviceFileInput(unsignedFile));
     return unsignedFile.withFileSignature(fileSignature);
   }

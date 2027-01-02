@@ -7,8 +7,8 @@ import 'package:noetec/entity/page/schema/inline_value.dart';
 import 'package:noetec/entity/page/schema/materialized_page.dart';
 import 'package:noetec/entity/page/schema/page_block.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
-import 'package:noetec/systems/sync_v3_system/merge_engine.dart';
-import 'package:noetec/systems/sync_v3_system/merge_state.dart';
+import 'package:noetec/systems/sync_system/merge_engine.dart';
+import 'package:noetec/systems/sync_system/merge_state.dart';
 
 /// Materializes immutable page snapshots from merge-state. The merge-state
 /// (and the verified journal behind it) is authoritative. Conflicted or

@@ -124,7 +124,7 @@ class _SettingsPanelState extends State<SettingsPanel> {
   }
 }
 
-/// A one-time display of the 24-word recovery seed (openspec/reference/sync-security-v3.md §3.3).
+/// A one-time display of the 24-word recovery seed (openspec/reference/sync-security.md §3.3).
 ///
 /// Shared by the "show seed on demand" action and the one-time backup shown
 /// after a fresh identity is created. The seed is only ever passed in by the
@@ -165,7 +165,7 @@ class SeedRevealDialog extends StatelessWidget {
 }
 
 /// The "Your identity" area, shown only while the open vault has no local
-/// identity (the operator is `null`). Under openspec/reference/sync-security-v3.md §2/§3.1 the
+/// identity (the operator is `null`). Under openspec/reference/sync-security.md §2/§3.1 the
 /// owner is established when the vault is created, so a vault without an
 /// established owner is not a reachable state and no "become the owner"
 /// bootstrap affordance exists. The identity actions offered here:
@@ -316,7 +316,7 @@ class _RestoreSeedDialogState extends State<_RestoreSeedDialog> {
   }
 }
 
-/// The "join via invitation" dialog (openspec/reference/sync-security-v3.md §3.2 steps 2–3/5, the
+/// The "join via invitation" dialog (openspec/reference/sync-security.md §3.2 steps 2–3/5, the
 /// participant side). Collects the invitation payload received out-of-band
 /// from the owner and the participant's display name, runs
 /// [UserDeviceController.joinInvitationCommand], and reveals the resulting
@@ -394,7 +394,7 @@ class _JoinInvitationDialogState extends State<_JoinInvitationDialog> {
   }
 }
 
-/// The owner-side confirmation dialog (openspec/reference/sync-security-v3.md §3.2 step 4): the
+/// The owner-side confirmation dialog (openspec/reference/sync-security.md §3.2 step 4): the
 /// owner pastes the participant's join request; the controller verifies the
 /// pending invitation, the secret, and the key-possession proof before the
 /// service publishes the signed authorization.
@@ -482,7 +482,7 @@ class _InvitationTile extends StatelessWidget {
   }
 }
 
-/// A one-time display of the participant's join request (sync-security-v3
+/// A one-time display of the participant's join request (sync-security
 /// §3.2 step 3: the vault-specific public key plus the proof of possession)
 /// for out-of-band delivery back to the owner. Shown immediately and never
 /// stored.
@@ -962,7 +962,7 @@ class _KeyRow extends StatelessWidget {
   }
 }
 
-/// The "invite a user" dialog (openspec/reference/sync-security-v3.md §3.2 step 1): the owner
+/// The "invite a user" dialog (openspec/reference/sync-security.md §3.2 step 1): the owner
 /// creates an individual invitation for one participant. The invitation is
 /// returned for out-of-band delivery to the participant (copy/paste or any
 /// other channel — §3.2 leaves the transport implementation-defined); it
@@ -1041,7 +1041,7 @@ class _InviteUserDialogState extends State<_InviteUserDialog> {
 }
 
 /// A one-time display of a created invitation's payload for out-of-band
-/// delivery to the participant (openspec/reference/sync-security-v3.md §3.2; the transport is
+/// delivery to the participant (openspec/reference/sync-security.md §3.2; the transport is
 /// implementation-defined — copying to the clipboard is offered, no QR is
 /// imposed). The payload is only ever passed in by the caller and never
 /// stored in the widget tree or the controller's state.

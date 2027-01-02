@@ -8,7 +8,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:listen_it/listen_it.dart';
 import 'package:noetec/systems/page_system/page_system.dart';
-import 'package:noetec/systems/sync_v3_system/vault_runtime_adapter.dart';
+import 'package:noetec/systems/sync_system/vault_runtime_adapter.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
 
 final class PageCatalogEntry {

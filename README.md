@@ -35,6 +35,14 @@ Your data should not be locked inside the app. Noetec stores saved notes in an o
 
 Noetec is in pre-alpha. You can try the prototype, but it is not ready to be the sole home for important notes. Features, the interface, and data formats are still evolving.
 
+Before the first release candidate, internal formats are mutable development
+contracts changed in place. Use new disposable vaults: superseded development
+vaults, invitations, and caches are invalid or unsupported rather than migrated
+or treated as a legacy release. Required JSON markers are exactly `v: dev`;
+writer/index SQLite schemas use fixed `user_version = 0` with full structural
+validation. See the [release process](docs/release-process.md) for the separate
+owner decision required for future release compatibility rules.
+
 Feedback, bug reports, and suggestions are especially valuable at this stage. If the project interests you, try the prototype or follow its development.
 
 ## Running the prototype

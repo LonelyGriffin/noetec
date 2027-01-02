@@ -14,7 +14,7 @@ class TextBlockEntity extends BlockEntity {
   /// Block properties preserved verbatim and re-emitted on save.
   final Map<String, Object?>? props;
 
-  /// The stable wire block type stored and merged by sync v3 ('paragraph',
+  /// The stable wire block type stored and merged by sync ('paragraph',
   /// 'task', an unknown remote type, ...). It round-trips what the materialized
   /// page carried so an unrelated text edit cannot retype a block.
   final String wireType;

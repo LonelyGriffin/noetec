@@ -35,6 +35,23 @@ uncovered assertions, real file-level evidence, and blocked post-fix behavior.
 Do not repeat ordinary functional steps whose expected result is already covered
 automatically unless they are required to establish a residual check.
 
+## Development-format changes
+
+Before the first release candidate, internal formats change in place without
+numeric component versions or development migration/fallback. Required JSON
+markers are exactly `v: dev`; writer/index SQLite databases use fixed
+`user_version = 0` plus complete structural validation. Use fresh disposable
+vaults for changed contracts, and treat every older or foreign marker as invalid
+or unsupported without a legacy classification.
+
+A merge-semantic change must explicitly invalidate affected development caches,
+exercise the automated index deletion/rebuild path, and verify equivalent cold
+and warm results even when declarations and `v: dev` are unchanged. That marker
+and identical declarations do not prove semantic compatibility between builds.
+Record those automated results with the change; do not open or repair SQLite
+state manually to manufacture a pass. Irreplaceable writer state, journal history,
+and unsaved branches must remain untouched by cache invalidation.
+
 ## Suites
 
 The suites are cumulative: **A ⊂ B**. Detailed steps are in [cases/](cases/),
@@ -65,7 +82,7 @@ claim post-restore pages and synchronization are verified today.
 
 Do not work around the blocker by trusting the owner key from shared
 `.sync/users.json` or copying `trusted_keys.json` or any other `.noetec` state to
-the second profile. Sync security v3 §2 and §9 require registry verification
+the second profile. The sync security development contract §2 and §9 require registry verification
 under an already trusted owner key.
 
 ## Base environment

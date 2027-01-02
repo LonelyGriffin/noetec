@@ -74,7 +74,7 @@ class VaultSystem implements StorageVaultLifecycle {
   Stream<VaultEntity> get vaultCreated => _vaultCreatedController.stream;
 
   /// Owner bootstrap, invoked at the end of vault creation after the new vault
-  /// is open on disk (openspec/reference/sync-security-v3.md §3.1: vault creation establishes the
+  /// is open on disk (openspec/reference/sync-security.md §3.1: vault creation establishes the
   /// owner user, its vault-specific key, and the owner's initial active device
   /// as signed bootstrap state). Awaited before the vault is announced as
   /// created: a vault without an established owner is not usable, so a
@@ -179,7 +179,7 @@ class VaultSystem implements StorageVaultLifecycle {
     await _fileSystem.createDirectory(noetecDir);
     // Shared sync layout (decisions-rationale.md §Journal-only storage and modular monolith): only `.sync` is shared. The welcome page
     // arrives later as a signed journal transaction after the owner bootstrap
-    // (sync v3 runtime bind).
+    // (sync runtime bind).
     await _fileSystem.createDirectory(p.join(directoryPath, '.sync', 'streams'));
     await _fileSystem.createDirectory(p.join(directoryPath, '.sync', 'blobs', 'sha256'));
 
@@ -194,9 +194,9 @@ class VaultSystem implements StorageVaultLifecycle {
     currentVault.value = vault;
 
     // Establish the owner before the vault is announced as created
-    // (openspec/reference/sync-security-v3.md §3.1): a vault without an established owner is not
+    // (openspec/reference/sync-security.md §3.1): a vault without an established owner is not
     // usable. A bootstrap failure fails the whole creation command. The
-    // welcome page is created by the sync v3 runtime after this bootstrap,
+    // welcome page is created by the sync runtime after this bootstrap,
     // through the journal.
     await onVaultCreated(vault);
 
@@ -223,7 +223,7 @@ class VaultSystem implements StorageVaultLifecycle {
       throw InvalidVaultException(directoryPath);
     }
 
-    // The sync v3 shared layout may be missing in a vault whose external
+    // The sync shared layout may be missing in a vault whose external
     // sync has not delivered it yet; the local directories are created (they
     // are also the publish targets of this device).
     await _fileSystem.createDirectory(p.join(directoryPath, '.sync', 'streams'));

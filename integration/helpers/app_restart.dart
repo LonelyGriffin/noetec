@@ -11,7 +11,7 @@ import 'package:noetec/app/configure_di.dart';
 import 'package:noetec/entity/page/block/text/text.dart';
 import 'package:noetec/systems/page_system/page_system.dart';
 import 'package:noetec/systems/persistence_system/persistence_system.dart';
-import 'package:noetec/systems/sync_v3_system/vault_runtime_adapter.dart';
+import 'package:noetec/systems/sync_system/vault_runtime_adapter.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
 
 import 'in_memory_secure_key_store.dart';

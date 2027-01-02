@@ -12,12 +12,12 @@ import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
 import 'package:noetec/entity/sync_tx/transaction_codec.dart';
 import 'package:noetec/service/crypto_service.dart';
-import 'package:noetec/systems/persistence_system/v3/writer_state_store.dart';
-import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
-import 'package:noetec/systems/sync_v3_system/blob_publication.dart';
-import 'package:noetec/systems/sync_v3_system/blob_store.dart';
-import 'package:noetec/systems/sync_v3_system/outbox_segment_publisher.dart';
-import 'package:noetec/systems/sync_v3_system/sync_discovery.dart';
+import 'package:noetec/systems/persistence_system/writer_state_store.dart';
+import 'package:noetec/systems/stream_system/segment_owner_writer.dart';
+import 'package:noetec/systems/sync_system/blob_publication.dart';
+import 'package:noetec/systems/sync_system/blob_store.dart';
+import 'package:noetec/systems/sync_system/outbox_segment_publisher.dart';
+import 'package:noetec/systems/sync_system/sync_discovery.dart';
 import 'package:path/path.dart' as p;
 
 /// Internal publication stages of [VaultWriter] (§12): the required-blob

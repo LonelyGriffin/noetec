@@ -14,10 +14,10 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/entity/json_values.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
-import 'package:noetec/systems/persistence_system/v3/branch_wal_codec.dart';
-import 'package:noetec/systems/persistence_system/v3/branch_wal_record.dart';
-import 'package:noetec/systems/persistence_system/v3/writer_state_store.dart';
-import 'package:noetec/systems/sync_v3_system/save_transaction_builder.dart';
+import 'package:noetec/systems/persistence_system/branch_wal_codec.dart';
+import 'package:noetec/systems/persistence_system/branch_wal_record.dart';
+import 'package:noetec/systems/persistence_system/writer_state_store.dart';
+import 'package:noetec/systems/sync_system/save_transaction_builder.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 

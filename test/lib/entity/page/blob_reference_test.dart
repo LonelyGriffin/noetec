@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Typed blob references in the shared block/inline schema
-// (openspec/reference/content-addressed-blobs-v1.md §1, §3, §7): identity is
+// (openspec/reference/content-addressed-blobs.md §1, §3, §7): identity is
 // (algorithm, hash) only, metadata is never identity, unknown members survive a
 // read/write cycle, malformed references are rejected rather than guessed, and media
 // keeps its `blob` type instead of degrading to plain text.

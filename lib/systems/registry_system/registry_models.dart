@@ -7,7 +7,7 @@ import 'package:noetec/entity/hlc.dart';
 
 import 'registry_record.dart';
 
-/// A user entry in the user registry (openspec/reference/sync-security-v3.md §5).
+/// A user entry in the user registry (openspec/reference/sync-security.md §5).
 ///
 /// Wire keys (camelCase, exactly as the spec shows): `userId`, `name`,
 /// `publicKey`, `historicalKeys`, `permissions`, `updatedAt`, `removedAt`,
@@ -109,7 +109,7 @@ final class UserRecord implements RegistryRecord {
   }
 }
 
-/// A device entry in a per-user device registry (openspec/reference/sync-security-v3.md §7).
+/// A device entry in a per-user device registry (openspec/reference/sync-security.md §7).
 ///
 /// A device has **no independent authorization key** (§2): the wire record
 /// carries only `deviceId`, `name`, `addedAt`, `updatedAt`, `removedAt`,
@@ -184,18 +184,17 @@ final class DeviceRecord implements RegistryRecord {
   }
 }
 
-/// The user registry: `.sync/users.json` (openspec/reference/sync-security-v3.md §5).
+/// The user registry: `.sync/users.json` (openspec/reference/sync-security.md §5).
 ///
 /// Whole-file signature by the **owner's** user key over the canonical JSON
 /// of the file without its top-level `signature` field, retaining the
 /// per-record signatures (§7.1).
 final class UserRegistry {
-  const UserRegistry({required this.version, required this.revision, required this.parent, required this.ownerUserId, required this.users, required this.signature});
+  const UserRegistry({required this.revision, required this.parent, required this.ownerUserId, required this.users, required this.signature});
 
-  /// Format version; MUST be `2` (validate()).
-  final int version;
+  static const String formatMarker = 'dev';
 
-  /// HLC key stamping this file version.
+  /// HLC key stamping this file revision.
   final Hlc revision;
 
   /// HLC key of the previous revision, or `null` on the initial one (§7.1).
@@ -225,7 +224,7 @@ final class UserRegistry {
   }
 
   Map<String, dynamic> toWireMap() => {
-    'version': version,
+    'v': formatMarker,
     'revision': revision.toKey(),
     'parent': parent?.toKey(),
     'owner_user_id': ownerUserId,
@@ -242,20 +241,17 @@ final class UserRegistry {
   }
 
   /// Returns a copy with the top-level [signature] replaced.
-  UserRegistry withFileSignature(String signature) =>
-      UserRegistry(version: version, revision: revision, parent: parent, ownerUserId: ownerUserId, users: users, signature: signature);
+  UserRegistry withFileSignature(String signature) => UserRegistry(revision: revision, parent: parent, ownerUserId: ownerUserId, users: users, signature: signature);
 
   factory UserRegistry.fromWireMap(Map<String, dynamic> json) {
-    final version = json['version'];
-    if (version is! int) {
-      throw FormatException('"version" must be an integer, got: $version');
+    if (json['v'] != formatMarker) {
+      throw const FormatException('missing or unsupported users.json "v" member (expected "dev")');
     }
     final usersJson = json['users'];
     if (usersJson is! List) {
       throw const FormatException('"users" must be a list');
     }
     return UserRegistry(
-      version: version,
       revision: _hlc(json, 'revision'),
       parent: json['parent'] is String ? Hlc.fromKey(json['parent'] as String) : null,
       ownerUserId: _string(json, 'owner_user_id'),
@@ -265,7 +261,7 @@ final class UserRegistry {
   }
 
   /// Structural validation independent of signatures
-  /// (openspec/reference/sync-security-v3.md §5): user ids unique, the owner
+  /// (openspec/reference/sync-security.md §5): user ids unique, the owner
   /// record must exist, and the registry format version must be 2. The
   /// version is checked last so that structural problems are reported for
   /// what they are rather than masked by the format-version error.
@@ -283,26 +279,22 @@ final class UserRegistry {
     if (ownerRecord == null) {
       throw FormatException('users.json has no record for the owner_user_id $ownerUserId');
     }
-    if (version != 2) {
-      throw FormatException('unsupported users.json version $version (expected 2)');
-    }
   }
 }
 
 /// A per-user device registry: `.sync/devices/<userId>.json`
-/// (openspec/reference/sync-security-v3.md §7).
+/// (openspec/reference/sync-security.md §7).
 ///
 /// Whole-file signature by the **owning user's** current key over the
 /// canonical JSON of the file without its top-level `signature` field. The
 /// unique file name makes the registry conflict-free between users; two
 /// devices of the same user merge with the same LWW rules as `users.json`.
 final class DeviceRegistry {
-  const DeviceRegistry({required this.version, required this.revision, required this.parent, required this.userId, required this.devices, required this.signature});
+  const DeviceRegistry({required this.revision, required this.parent, required this.userId, required this.devices, required this.signature});
 
-  /// Format version; MUST be `2` (validate()).
-  final int version;
+  static const String formatMarker = 'dev';
 
-  /// HLC key stamping this file version.
+  /// HLC key stamping this file revision.
   final Hlc revision;
 
   /// HLC key of the previous revision, or `null` on the initial one (§7.1).
@@ -331,7 +323,7 @@ final class DeviceRegistry {
   }
 
   Map<String, dynamic> toWireMap() => {
-    'version': version,
+    'v': formatMarker,
     'revision': revision.toKey(),
     'parent': parent?.toKey(),
     'userId': userId,
@@ -348,20 +340,17 @@ final class DeviceRegistry {
   }
 
   /// Returns a copy with the top-level [signature] replaced.
-  DeviceRegistry withFileSignature(String signature) =>
-      DeviceRegistry(version: version, revision: revision, parent: parent, userId: userId, devices: devices, signature: signature);
+  DeviceRegistry withFileSignature(String signature) => DeviceRegistry(revision: revision, parent: parent, userId: userId, devices: devices, signature: signature);
 
   factory DeviceRegistry.fromWireMap(Map<String, dynamic> json) {
-    final version = json['version'];
-    if (version is! int) {
-      throw FormatException('"version" must be an integer, got: $version');
+    if (json['v'] != formatMarker) {
+      throw const FormatException('missing or unsupported device registry "v" member (expected "dev")');
     }
     final devicesJson = json['devices'];
     if (devicesJson is! List) {
       throw const FormatException('"devices" must be a list');
     }
     return DeviceRegistry(
-      version: version,
       revision: _hlc(json, 'revision'),
       parent: json['parent'] is String ? Hlc.fromKey(json['parent'] as String) : null,
       userId: _string(json, 'userId'),
@@ -371,7 +360,7 @@ final class DeviceRegistry {
   }
 
   /// Structural validation independent of signatures
-  /// (openspec/reference/sync-security-v3.md §7): device IDs unique within the
+  /// (openspec/reference/sync-security.md §7): device IDs unique within the
   /// file and the registry format version must be 2. The version is checked
   /// last so that structural problems are reported for what they are rather
   /// than masked by the format-version error.
@@ -381,9 +370,6 @@ final class DeviceRegistry {
       if (!seen.add(device.deviceId)) {
         throw FormatException('duplicate deviceId ${device.deviceId} in $fileKey');
       }
-    }
-    if (version != 2) {
-      throw FormatException('unsupported devices registry version $version (expected 2)');
     }
   }
 }

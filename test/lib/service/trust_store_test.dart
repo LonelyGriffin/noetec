@@ -31,7 +31,7 @@ void main() {
 
   // Route every log record (including the store's private
   // `Logger('trust_store')` records, which propagate to the root) into
-  // [records] for the substitution-reporting assertions (openspec/reference/sync-security-v3.md §9:
+  // [records] for the substitution-reporting assertions (openspec/reference/sync-security.md §9:
   // verification failures MUST be reported with the affected source and
   // reason).
   setUpAll(() {
@@ -50,7 +50,7 @@ void main() {
     test('an unseen sync key is not pinned, not trusted, and not persisted', () async {
       final decision = await store.observeKey(vaultRoot, deviceA, keyA);
 
-      // Contract: openspec/reference/sync-security-v3.md §2 (shared-folder contents MUST NOT
+      // Contract: openspec/reference/sync-security.md §2 (shared-folder contents MUST NOT
       // automatically establish or replace the trusted key; trust is
       // established locally at vault creation or through a trusted invitation
       // — never by first observation) and §3.2 (an invitation alone does not
@@ -61,7 +61,7 @@ void main() {
     });
 
     test('a first observation of the owner key from sync does not establish the trusted owner key', () async {
-      // Contract: openspec/reference/sync-security-v3.md §2 ("The owner key is established
+      // Contract: openspec/reference/sync-security.md §2 ("The owner key is established
       // locally when a vault is created and through a trusted invitation when
       // a user joins. Shared-folder contents MUST NOT automatically establish
       // or replace it.") — first observation of an owner key from sync is not
@@ -115,7 +115,7 @@ void main() {
     });
   });
 
-  group('TrustStoreImpl — key substitution (sync-security-v3 §2 — a locally trusted key is not replaced by sync) —', () {
+  group('TrustStoreImpl — key substitution (sync-security §2 — a locally trusted key is not replaced by sync) —', () {
     test('a different key is rejected, both keys are logged, and the stored key stays authoritative', () async {
       await seedTrustedKeys(fs, vaultRoot, {deviceA: keyA});
 
@@ -130,7 +130,7 @@ void main() {
       // applied until the user confirms.
       expect(jsonDecode(fs.files[storePath]!), {deviceA: keyA});
 
-      // Both keys are reported to the user via package:logging (openspec/reference/sync-security-v3.md §9).
+      // Both keys are reported to the user via package:logging (openspec/reference/sync-security.md §9).
       final mismatchRecords = records.where((r) => r.level == Level.WARNING && r.message.contains(keyA) && r.message.contains(keyAAlt)).toList();
       expect(mismatchRecords, isNotEmpty, reason: 'key substitution must be logged with both keys');
     });
@@ -217,7 +217,7 @@ void main() {
       await seedTrustedKeys(fs, vaultRoot, {deviceA: keyA});
       await store.reset(vaultRoot);
 
-      // Contract: openspec/reference/sync-security-v3.md §2 (shared-folder contents MUST NOT
+      // Contract: openspec/reference/sync-security.md §2 (shared-folder contents MUST NOT
       // automatically establish or replace the trusted key — reset does not
       // re-arm first-observation trust).
       expect(await store.observeKey(vaultRoot, deviceA, keyA), isA<TrustUntrusted>());
@@ -231,7 +231,7 @@ void main() {
     });
   });
 
-  group('TrustStoreImpl — establishKey (trusted invitation binding, sync-security-v3 §2/§3.2 step 2) —', () {
+  group('TrustStoreImpl — establishKey (trusted invitation binding, sync-security §2/§3.2 step 2) —', () {
     test('pins a key that was not pinned and persists it outside .sync', () async {
       await store.establishKey(vaultRoot, userA, keyA);
 
@@ -253,7 +253,7 @@ void main() {
     test('refuses to replace a pinned key (substitution requires an explicit confirm)', () async {
       await store.establishKey(vaultRoot, userA, keyA);
 
-      // openspec/reference/sync-security-v3.md §2: the stored key stays authoritative.
+      // openspec/reference/sync-security.md §2: the stored key stays authoritative.
       await expectLater(store.establishKey(vaultRoot, userA, keyAAlt), throwsStateError);
       expect(await store.pinnedKeys(vaultRoot), {userA: keyA});
 
@@ -352,7 +352,7 @@ void main() {
 /// Seeds `.noetec/trusted_keys.json` with already-locally-trusted [entries],
 /// written directly in the store's existing on-disk format. Models a key
 /// established through a local trusted procedure (vault creation or a trusted
-/// invitation — openspec/reference/sync-security-v3.md §2), WITHOUT a TOFU first observation.
+/// invitation — openspec/reference/sync-security.md §2), WITHOUT a TOFU first observation.
 /// Test-only fixture; not a production API.
 Future<void> seedTrustedKeys(FakeFileSystemService fs, String vaultRootPath, Map<String, String> entries) async {
   fs.files[p.join(vaultRootPath, '.noetec', 'trusted_keys.json')] = jsonEncode(entries);

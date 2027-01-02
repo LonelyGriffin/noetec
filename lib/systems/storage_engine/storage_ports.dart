@@ -9,8 +9,8 @@ import 'package:noetec/entity/hlc.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
 import 'package:noetec/entity/vault.dart';
 import 'package:noetec/systems/index_system/index_models.dart';
-import 'package:noetec/systems/sync_v3_system/merge_state.dart';
-import 'package:noetec/systems/sync_v3_system/sync_area_watcher.dart';
+import 'package:noetec/systems/sync_system/merge_state.dart';
+import 'package:noetec/systems/sync_system/sync_area_watcher.dart';
 
 abstract interface class StorageVaultLifecycle {
   Stream<VaultEntity> get vaultCreated;
