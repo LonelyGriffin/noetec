@@ -6,6 +6,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:noetec/systems/user_input_system/user_raw_text_input_widget.dart';
 import 'package:noetec/view/widgets/content_panel/pages_panel.dart';
 import 'package:noetec/view/widgets/editor/page_editor_widget.dart';
 import 'package:noetec/view/widgets/editor/text_block_render_widget.dart';
@@ -54,6 +55,14 @@ Finder findSettingsPanelButton() => find.byTooltip('Settings');
 Finder findEditorBlock([String? blockId]) => blockId == null
     ? find.descendant(of: find.byType(PageEditorWidget), matching: find.byType(TextBlockRenderWidget)).first
     : find.descendant(of: find.byType(PageEditorWidget), matching: find.byKey(Key(blockId)));
+
+/// Focuses the editor without turning consecutive test steps into a double tap.
+Future<void> ensureEditorFocused(WidgetTester tester) async {
+  final focus = tester.widget<Focus>(find.descendant(of: find.byType(UserRawTextInputWidget), matching: find.byType(Focus)));
+  if (focus.focusNode?.hasFocus ?? false) return;
+  await tester.tap(findEditorBlock());
+  await tester.pump();
+}
 
 Future<TestGesture> hoverOver(WidgetTester tester, Finder finder) async {
   final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
