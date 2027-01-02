@@ -14,6 +14,28 @@ Project instructions for coding agents, independent of the tool or platform.
 - Run the checks applicable to the change, as described in CONTRIBUTING. Report
   what changed, what was checked, and anything that could not be verified.
 
+## Pre-RC development contract
+
+- Before the first release candidate, change internal protocols and formats in
+  place with their requirements, documentation, tests, fixtures, vectors, and
+  existing translations. Do not introduce numeric component versions, a
+  component-version matrix, migration, downgrade, dual readers, legacy
+  negotiation, or fallback for superseded development data.
+- Required JSON wire/cache envelope markers are exactly `"v": "dev"`, not a
+  wildcard. New writer/index SQLite databases use fixed `PRAGMA user_version = 0`
+  plus complete structural validation of tables, ordered columns, constraints,
+  indexes, and invariant rows.
+- Invalid or unsupported input is rejected generically without source rewrites.
+  Never delete or migrate irreplaceable writer state automatically; only the
+  disposable derived index and caches may be discarded and rebuilt.
+- Every merge-semantic change explicitly invalidates affected development caches,
+  exercises the tested index deletion/rebuild path, and verifies cold/warm
+  equivalence. `v: dev` plus identical declarations is not cross-build semantic
+  proof.
+- Release format markers, compatibility, migration, and downgrade policy require
+  a separate owner decision before the first release candidate. Application
+  semver and dependency/external-standard versions are separate from this rule.
+
 ## Where to look
 
 - [Documentation index](docs/README.md): repository guides and links to the

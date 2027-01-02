@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Critical-path tests for the v3 writer state `.noetec/state.sqlite`
-// (decisions-rationale.md §Local writer state and rebuildable index, openspec/reference/sync-transactions-v3.md §10, §12). These run
+// (decisions-rationale.md §Local writer state and rebuildable index, openspec/reference/sync-transactions.md §10, §12). These run
 // against a real SQLite database on a real filesystem: restart durability,
 // outbox/head atomicity and idempotent retry, recovery between publication
 // stages, and the lost-database semantics that force a new device identity.
@@ -16,8 +16,8 @@ import 'package:noetec/entity/page/schema/blob_reference.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
 import 'package:noetec/entity/sync_tx/transaction_codec.dart';
-import 'package:noetec/systems/persistence_system/v3/writer_state_store.dart';
-import 'package:noetec/systems/sync_v3_system/blob_publication.dart';
+import 'package:noetec/systems/persistence_system/writer_state_store.dart';
+import 'package:noetec/systems/sync_system/blob_publication.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
@@ -459,7 +459,7 @@ void main() {
       foreign.close();
       expect(() => WriterStateStore.open(statePath), throwsA(isA<WriterStateUnusableException>()));
 
-      // Our schema version but missing required tables.
+      // A nonzero marker and missing required tables.
       final partial = sqlite3.open(statePath)..execute('PRAGMA user_version = 1');
       partial.close();
       expect(() => WriterStateStore.open(statePath), throwsA(isA<WriterStateUnusableException>()));
@@ -469,7 +469,7 @@ void main() {
       expect(() => WriterStateStore.open(statePath), throwsA(isA<WriterStateMissingException>()));
     });
 
-    test('malformed identity meta surfaces as WriterStateException, not a raw FormatException', () {
+    test('malformed identity meta fails at open as WriterStateException, not a raw FormatException', () {
       final store = WriterStateStore.create(
         stateFilePath: statePath,
         deviceId: '00000000-6666-4000-8000-00000000000a',
@@ -481,9 +481,7 @@ void main() {
       final raw = sqlite3.open(statePath)..execute("UPDATE meta SET value = 'not-a-number' WHERE key = 'created_at_ms'");
       raw.close();
 
-      final reopened = WriterStateStore.open(statePath);
-      addTearDown(reopened.close);
-      expect(() => reopened.identity, throwsWriterState);
+      expect(() => WriterStateStore.open(statePath), throwsWriterState);
     });
 
     test('completed transactions keep exact bytes for active-segment reconstruction; rotation clears them', () {
@@ -578,7 +576,7 @@ void main() {
     });
   });
 
-  group('WriterStateStore schema v4 —', () {
+  group('WriterStateStore development schema —', () {
     const deviceId = '00000000-6666-4000-8000-00000000000a';
     const userId = 'aaaaaaaa-5555-4000-8000-000000000001';
 
@@ -593,8 +591,8 @@ void main() {
       return store;
     }
 
-    test('rejects v2, v3 and v5 without modifying user_version, schema or rows', () {
-      for (final version in [2, 3, 5]) {
+    test('rejects nonzero markers without modifying user_version, schema or rows', () {
+      for (final version in [1, 2, 3, 4, 5, 999]) {
         for (final suffix in ['', '-wal', '-shm']) {
           final stale = File('$statePath$suffix');
           if (stale.existsSync()) stale.deleteSync();
@@ -623,11 +621,12 @@ void main() {
       }
     });
 
-    test('validates exact v4 table columns without modifying the database', () {
+    test('validates exact same-zero tables and constraints without modifying the database', () {
       final corruptions = <String, String>{
-        'meta': 'CREATE TABLE meta (key TEXT PRIMARY KEY)',
+        'meta': 'CREATE TABLE meta (key TEXT, value TEXT NOT NULL)',
         'active_entries': 'CREATE TABLE active_entries (seq INTEGER PRIMARY KEY, tx_bytes BLOB NOT NULL)',
-        'outbox': 'CREATE TABLE outbox (seq INTEGER PRIMARY KEY, tx_bytes BLOB NOT NULL, affected_set TEXT NOT NULL, stage TEXT NOT NULL, updated_at_ms INTEGER NOT NULL)',
+        'outbox':
+            'CREATE TABLE outbox (seq INTEGER PRIMARY KEY CHECK (seq >= 1), tx_bytes BLOB NOT NULL, affected_set TEXT NOT NULL, stage TEXT NOT NULL CHECK (stage IN (\'recorded\', \'journalPublished\', \'mergeApplied\')), updated_at_ms INTEGER NOT NULL, required_blobs TEXT)',
         'branch_created': 'CREATE TABLE branch_created (branch_id TEXT NOT NULL, position INTEGER NOT NULL, block_id TEXT NOT NULL, extra TEXT, PRIMARY KEY (branch_id, position))',
       };
       for (final entry in corruptions.entries) {
@@ -638,13 +637,31 @@ void main() {
           ..execute(entry.value);
         db.close();
 
-        expect(() => WriterStateStore.open(statePath), throwsA(isA<WriterStateUnusableException>()), reason: 'malformed v4 ${entry.key} must be rejected');
+        expect(() => WriterStateStore.open(statePath), throwsA(isA<WriterStateUnusableException>()), reason: 'malformed same-zero ${entry.key} must be rejected');
         final check = sqlite3.open(statePath);
-        expect(check.select('PRAGMA user_version;').first.columnAt(0), WriterStateStore.schemaVersion);
+        expect(check.select('PRAGMA user_version;').first.columnAt(0), WriterStateStore.developmentSchemaMarker);
         if (entry.key != 'outbox') {
           expect(check.select('SELECT seq, stage FROM outbox').single['stage'], 'recorded');
         }
         check.close();
+      }
+    });
+
+    test('same-zero identity invariant failures preserve pending writer state untouched', () {
+      for (final mutation in ['DELETE FROM own_stream', "DELETE FROM meta WHERE key = 'user_id'", "UPDATE meta SET value = '' WHERE key = 'device_id'"]) {
+        final seeded = seedStoreWithPending();
+        seeded.close();
+        final db = sqlite3.open(statePath)..execute(mutation);
+        db.close();
+        final beforeBytes = File(statePath).readAsBytesSync();
+
+        expect(() => WriterStateStore.open(statePath), throwsA(isA<WriterStateUnusableException>()), reason: mutation);
+        final raw = sqlite3.open(statePath);
+        expect(raw.select('PRAGMA user_version;').first.columnAt(0), 0);
+        expect(raw.select('SELECT seq, stage FROM outbox').single, {'seq': 1, 'stage': 'recorded'});
+        expect(raw.select('SELECT seq FROM active_entries').single['seq'], 1);
+        raw.close();
+        expect(File(statePath).readAsBytesSync(), beforeBytes);
       }
     });
 
@@ -671,7 +688,7 @@ void main() {
 
       final raw = sqlite3.open(statePath);
       final column = raw.select('PRAGMA table_info(outbox);').singleWhere((row) => row['name'] == 'required_blobs');
-      expect(column['notnull'], 1, reason: 'new v4 databases declare outbox.required_blobs NOT NULL');
+      expect(column['notnull'], 1, reason: 'current development databases declare outbox.required_blobs NOT NULL');
       raw.close();
     });
 
@@ -708,7 +725,7 @@ void main() {
         sourcePath: p.join(tempDir.path, 'a.bin'),
       );
 
-      // Simulate an early v4 database whose outbox column allowed NULL.
+      // Simulate a same-zero database whose outbox column incorrectly allows NULL.
       final raw = sqlite3.open(statePath)
         ..execute('ALTER TABLE outbox RENAME TO outbox_old')
         ..execute('''

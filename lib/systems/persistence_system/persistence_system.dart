@@ -3,8 +3,8 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// The save pipeline facade over the sync v3 runtime
-// (openspec/reference/sync-transactions-v3.md §12, decisions-rationale.md §Journal-only storage and modular monolith):
+// The save pipeline facade over the sync runtime
+// (openspec/reference/sync-transactions.md §12, decisions-rationale.md §Journal-only storage and modular monolith):
 //
 // editor action → durable unsaved-branch WAL (BranchWalRecord in
 // `.noetec/state.sqlite`) → VaultRuntimeAdapter.publishSave (outbox → CAS blobs →
@@ -30,10 +30,10 @@ import 'package:noetec/entity/page/page_edit_action.dart';
 import 'package:noetec/entity/sync_tx/order_keys.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/systems/page_system/page_system.dart';
-import 'package:noetec/systems/persistence_system/v3/branch_wal_record.dart';
-import 'package:noetec/systems/sync_v3_system/merge_engine.dart';
-import 'package:noetec/systems/sync_v3_system/save_transaction_builder.dart';
-import 'package:noetec/systems/sync_v3_system/vault_runtime_adapter.dart';
+import 'package:noetec/systems/persistence_system/branch_wal_record.dart';
+import 'package:noetec/systems/sync_system/merge_engine.dart';
+import 'package:noetec/systems/sync_system/save_transaction_builder.dart';
+import 'package:noetec/systems/sync_system/vault_runtime_adapter.dart';
 import 'package:noetec/systems/vault/closing_event.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
 

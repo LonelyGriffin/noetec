@@ -15,7 +15,7 @@ import 'package:noetec/service/secure_key_store.dart';
 /// copies that previously drifted apart (`seed.`/`private.` and
 /// `identity_seed.`/`identity_private.`).
 ///
-/// Devices have no key material of their own (openspec/reference/sync-security-v3.md §2), so the
+/// Devices have no key material of their own (openspec/reference/sync-security.md §2), so the
 /// store only holds the vault-scoped identity seed/private key slots and the
 /// reverse seed→vault binding.
 class InMemorySecureKeyStore implements ISecureKeyStore {
@@ -38,7 +38,7 @@ class InMemorySecureKeyStore implements ISecureKeyStore {
   Map<String, String> get debugStore => Map.unmodifiable(_store);
 
   /// Test-only: whether [key] is present in the backing store. Used to assert
-  /// that the retired device-key slot is never written (openspec/reference/sync-security-v3.md §2:
+  /// that the retired device-key slot is never written (openspec/reference/sync-security.md §2:
   /// a device holds no independent private key).
   bool debugContainsKey(String key) => _store.containsKey(key);
 

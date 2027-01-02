@@ -15,8 +15,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:noetec/service/canonical_json.dart';
+import 'package:noetec/service/sqlite_schema_validation.dart';
 import 'package:noetec/systems/index_system/index_models.dart';
-import 'package:noetec/systems/sync_v3_system/merge_state_codec.dart';
+import 'package:noetec/systems/sync_system/merge_state_codec.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
@@ -29,10 +30,9 @@ class IndexException implements Exception {
   String toString() => 'IndexException: $message';
 }
 
-/// The index file exists but its schema version is unknown to this build.
-/// The index is fully rebuildable, so the caller discards the file and
-/// recreates it — the opposite of writer state, where an unknown version
-/// stops the open.
+/// The index file exists but its marker or complete structure is unsupported.
+/// The index is fully rebuildable, so the caller discards the file and recreates
+/// it — the opposite of writer state, where every mismatch stops the open.
 class IndexUnusableException extends IndexException {
   IndexUnusableException(super.message);
 }
@@ -42,9 +42,9 @@ class IndexUnusableException extends IndexException {
 final class IndexStore {
   IndexStore._(this._db, this.path);
 
-  /// Versioned schema of `.noetec/cache/index.sqlite`. Bump on every schema
-  /// change; readers with a different version discard and rebuild.
-  static const int schemaVersion = 7;
+  /// Fixed marker for the mutable pre-RC development schema. Full structural
+  /// validation decides whether this disposable database must be rebuilt.
+  static const int developmentSchemaMarker = 0;
 
   final Database _db;
 
@@ -70,9 +70,9 @@ final class IndexStore {
   }();
 
   /// Opens the index database, creating it when missing. Throws
-  /// [IndexUnusableException] when the file exists with an unknown schema
-  /// version or missing required tables — the caller then deletes the file
-  /// (via [deleteIndexFiles]) and opens again for a clean rebuild.
+  /// [IndexUnusableException] for a nonzero development marker or any mismatch
+  /// in required structure — the caller deletes only this disposable file via
+  /// [deleteIndexFiles] and opens again for a clean rebuild.
   static IndexStore open(String indexFilePath) {
     _assertLocalPath(indexFilePath);
     final existed = File(indexFilePath).existsSync();
@@ -83,7 +83,7 @@ final class IndexStore {
     try {
       _configurePragmas(db);
       if (!existed) {
-        db.execute('PRAGMA user_version = $schemaVersion;');
+        db.execute('PRAGMA user_version = $developmentSchemaMarker;');
         createSchema(db);
       }
       _checkSchema(db);
@@ -128,29 +128,18 @@ final class IndexStore {
   }
 
   static void _checkSchema(Database db) {
-    final version = db.select('PRAGMA user_version;').first.columnAt(0) as int;
-    if (version != schemaVersion) {
-      throw IndexUnusableException('index schema version $version is not supported by this build (uses $schemaVersion); the index is rebuildable and will be discarded');
+    final marker = db.select('PRAGMA user_version;').first.columnAt(0) as int;
+    if (marker != developmentSchemaMarker) {
+      throw IndexUnusableException('index development marker $marker is unsupported (expected $developmentSchemaMarker); the disposable index will be rebuilt');
     }
-    const requiredTables = [
-      'meta',
-      'blocks',
-      'block_text',
-      'properties',
-      'block_references',
-      'conflicts',
-      'tombstones',
-      'blobs',
-      'segments',
-      'streams',
-      'view_placements',
-      'merge_state_meta',
-      'merge_state_blocks',
-    ];
-    final present = {for (final row in db.select("SELECT name FROM sqlite_master WHERE type IN ('table')")) row['name'] as String};
-    final missing = requiredTables.where((table) => !present.contains(table)).toList();
-    if (missing.isNotEmpty) {
-      throw IndexUnusableException('index database is missing required tables: $missing; the index is rebuildable and will be discarded');
+    try {
+      validateSqliteSchema(db, tables: _tableShapes, indexes: _indexDefinitions);
+    } on FormatException catch (error) {
+      throw IndexUnusableException('index structure is invalid: $error; the disposable index will be rebuilt');
+    }
+    final cacheMeta = db.select('SELECT id FROM merge_state_meta');
+    if (cacheMeta.length > 1 || cacheMeta.any((row) => row['id'] != 1)) {
+      throw IndexUnusableException('index merge-state metadata violates its singleton invariant');
     }
   }
 
@@ -165,140 +154,190 @@ final class IndexStore {
     _db.execute('CREATE VIRTUAL TABLE IF NOT EXISTS block_fts USING fts5(block_id UNINDEXED, text)');
   }
 
+  static const Map<String, SqliteTableShape> _tableShapes = {
+    'meta': (
+      columns: ['key', 'value'],
+      createSql: '''
+        CREATE TABLE IF NOT EXISTS meta (
+          key TEXT PRIMARY KEY,
+          value TEXT NOT NULL
+        )
+      ''',
+    ),
+    'blocks': (
+      columns: ['block_id', 'type', 'page_id', 'parent_id', 'order_key', 'placement_version', 'created_tx', 'retired', 'identity_conflicted'],
+      createSql: '''
+        CREATE TABLE IF NOT EXISTS blocks (
+          block_id TEXT PRIMARY KEY,
+          type TEXT NOT NULL,
+          page_id TEXT,
+          parent_id TEXT,
+          order_key TEXT,
+          placement_version TEXT,
+          created_tx TEXT NOT NULL,
+          retired INTEGER NOT NULL DEFAULT 0,
+          identity_conflicted INTEGER NOT NULL DEFAULT 0
+        )
+      ''',
+    ),
+    'block_text': (
+      columns: ['block_id', 'text'],
+      createSql: '''
+        CREATE TABLE IF NOT EXISTS block_text (
+          block_id TEXT PRIMARY KEY,
+          text TEXT NOT NULL
+        )
+      ''',
+    ),
+    'properties': (
+      columns: ['block_id', 'key', 'value_json', 'value_kind', 'value_text', 'value_number', 'value_date', 'version', 'conflicted', 'deleted'],
+      createSql: '''
+        CREATE TABLE IF NOT EXISTS properties (
+          block_id TEXT NOT NULL,
+          key TEXT NOT NULL,
+          value_json TEXT NOT NULL,
+          value_kind TEXT NOT NULL,
+          value_text TEXT,
+          value_number REAL,
+          value_date TEXT,
+          version TEXT,
+          conflicted INTEGER NOT NULL DEFAULT 0,
+          deleted INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (block_id, key)
+        )
+      ''',
+    ),
+    'block_references': (
+      columns: ['source_block', 'target', 'kind', 'ordinal'],
+      createSql: '''
+        CREATE TABLE IF NOT EXISTS block_references (
+          source_block TEXT NOT NULL,
+          target TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          ordinal INTEGER NOT NULL
+        )
+      ''',
+    ),
+    'conflicts': (
+      columns: ['kind', 'block_id', 'field', 'versions_json', 'detail_json'],
+      createSql: '''
+        CREATE TABLE IF NOT EXISTS conflicts (
+          kind TEXT NOT NULL,
+          block_id TEXT NOT NULL,
+          field TEXT NOT NULL,
+          versions_json TEXT NOT NULL,
+          detail_json TEXT NOT NULL,
+          PRIMARY KEY (kind, block_id, field)
+        )
+      ''',
+    ),
+    'tombstones': (
+      columns: ['block_id', 'delete_version', 'base_json', 'retired'],
+      createSql: '''
+        CREATE TABLE IF NOT EXISTS tombstones (
+          block_id TEXT PRIMARY KEY,
+          delete_version TEXT NOT NULL,
+          base_json TEXT NOT NULL,
+          retired INTEGER NOT NULL DEFAULT 0
+        )
+      ''',
+    ),
+    'blobs': (
+      columns: ['hash', 'block_id', 'size', 'mime', 'name', 'available'],
+      createSql: '''
+        CREATE TABLE IF NOT EXISTS blobs (
+          hash TEXT NOT NULL,
+          block_id TEXT NOT NULL,
+          size INTEGER NOT NULL,
+          mime TEXT,
+          name TEXT,
+          available INTEGER NOT NULL DEFAULT 0
+        )
+      ''',
+    ),
+    'segments': (
+      columns: ['stream_id', 'segment_id', 'first_seq', 'last_seq', 'file_hash', 'sealed', 'covered_bytes'],
+      createSql: '''
+        CREATE TABLE IF NOT EXISTS segments (
+          stream_id TEXT NOT NULL,
+          segment_id TEXT NOT NULL,
+          first_seq INTEGER NOT NULL,
+          last_seq INTEGER NOT NULL,
+          file_hash TEXT NOT NULL,
+          sealed INTEGER NOT NULL DEFAULT 0,
+          covered_bytes INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY (stream_id, segment_id)
+        )
+      ''',
+    ),
+    'streams': (
+      columns: ['stream_id', 'last_verified_seq', 'segment_id', 'first_seq', 'content_hash', 'covered_bytes', 'is_active', 'suspended'],
+      createSql: '''
+        CREATE TABLE IF NOT EXISTS streams (
+          stream_id TEXT PRIMARY KEY,
+          last_verified_seq INTEGER NOT NULL,
+          segment_id TEXT NOT NULL,
+          first_seq INTEGER NOT NULL,
+          content_hash TEXT NOT NULL,
+          covered_bytes INTEGER NOT NULL DEFAULT 0,
+          is_active INTEGER NOT NULL DEFAULT 0,
+          suspended INTEGER NOT NULL DEFAULT 0
+        )
+      ''',
+    ),
+    'view_placements': (
+      columns: ['view_id', 'block_id', 'data_json'],
+      createSql: '''
+        CREATE TABLE IF NOT EXISTS view_placements (
+          view_id TEXT NOT NULL,
+          block_id TEXT NOT NULL,
+          data_json TEXT NOT NULL,
+          PRIMARY KEY (view_id, block_id)
+        )
+      ''',
+    ),
+    'merge_state_meta': (
+      columns: ['id', 'development_marker', 'schemas_json', 'identity_conflicts_json', 'stream_heads_json', 'meta_hash', 'saved_at_ms'],
+      createSql: '''
+        CREATE TABLE IF NOT EXISTS merge_state_meta (
+          id INTEGER PRIMARY KEY CHECK (id = 1),
+          development_marker TEXT NOT NULL,
+          schemas_json TEXT NOT NULL,
+          identity_conflicts_json TEXT NOT NULL,
+          stream_heads_json TEXT NOT NULL,
+          meta_hash TEXT NOT NULL,
+          saved_at_ms INTEGER NOT NULL
+        )
+      ''',
+    ),
+    'merge_state_blocks': (
+      columns: ['block_id', 'row_hash', 'block_json'],
+      createSql: '''
+        CREATE TABLE IF NOT EXISTS merge_state_blocks (
+          block_id TEXT PRIMARY KEY,
+          row_hash TEXT NOT NULL,
+          block_json TEXT NOT NULL
+        )
+      ''',
+    ),
+  };
+
+  static const Map<String, String> _indexDefinitions = {
+    'idx_blocks_page': 'CREATE INDEX IF NOT EXISTS idx_blocks_page ON blocks (page_id)',
+    'idx_blocks_type': 'CREATE INDEX IF NOT EXISTS idx_blocks_type ON blocks (type)',
+    'idx_properties_query': 'CREATE INDEX IF NOT EXISTS idx_properties_query ON properties (key, value_kind, value_text, value_number, value_date)',
+    'idx_block_references_target': 'CREATE INDEX IF NOT EXISTS idx_block_references_target ON block_references (target)',
+    'idx_blobs_hash': 'CREATE INDEX IF NOT EXISTS idx_blobs_hash ON blobs (hash)',
+  };
+
   /// Creates the index schema. Called by [open] on first creation.
   static void createSchema(Database db) {
-    db.execute('''
-      CREATE TABLE IF NOT EXISTS meta (
-        key TEXT PRIMARY KEY,
-        value TEXT NOT NULL
-      );
-      -- Live displayed block state (one row per known block ID, retired and
-      -- identity-conflicted blocks included with their flags).
-      CREATE TABLE IF NOT EXISTS blocks (
-        block_id TEXT PRIMARY KEY,
-        type TEXT NOT NULL,
-        page_id TEXT,
-        parent_id TEXT,
-        order_key TEXT,
-        placement_version TEXT,
-        created_tx TEXT NOT NULL,
-        retired INTEGER NOT NULL DEFAULT 0,
-        identity_conflicted INTEGER NOT NULL DEFAULT 0
-      );
-      CREATE INDEX IF NOT EXISTS idx_blocks_page ON blocks (page_id);
-      CREATE INDEX IF NOT EXISTS idx_blocks_type ON blocks (type);
-      -- Plain-text extraction of displayed content; always present so LIKE
-      -- search works even without FTS5.
-      CREATE TABLE IF NOT EXISTS block_text (
-        block_id TEXT PRIMARY KEY,
-        text TEXT NOT NULL
-      );
-      -- Typed property values with provenance. value_json is canonical JSON;
-      -- value_kind is one of null/bool/num/string/date/json; value_text,
-      -- value_number and value_date (yyyy-mm-dd) are query projections.
-      CREATE TABLE IF NOT EXISTS properties (
-        block_id TEXT NOT NULL,
-        key TEXT NOT NULL,
-        value_json TEXT NOT NULL,
-        value_kind TEXT NOT NULL,
-        value_text TEXT,
-        value_number REAL,
-        value_date TEXT,
-        version TEXT,
-        conflicted INTEGER NOT NULL DEFAULT 0,
-        deleted INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (block_id, key)
-      );
-      CREATE INDEX IF NOT EXISTS idx_properties_query ON properties (key, value_kind, value_text, value_number, value_date);
-      -- Typed references: occurrences, never second structural parents.
-      CREATE TABLE IF NOT EXISTS block_references (
-        source_block TEXT NOT NULL,
-        target TEXT NOT NULL,
-        kind TEXT NOT NULL,
-        ordinal INTEGER NOT NULL
-      );
-      CREATE INDEX IF NOT EXISTS idx_block_references_target ON block_references (target);
-      -- Field conflicts, derived structural conflicts, identity collisions.
-      CREATE TABLE IF NOT EXISTS conflicts (
-        kind TEXT NOT NULL,
-        block_id TEXT NOT NULL,
-        field TEXT NOT NULL,
-        versions_json TEXT NOT NULL,
-        detail_json TEXT NOT NULL,
-        PRIMARY KEY (kind, block_id, field)
-      );
-      -- Permanent deletion history.
-      CREATE TABLE IF NOT EXISTS tombstones (
-        block_id TEXT PRIMARY KEY,
-        delete_version TEXT NOT NULL,
-        base_json TEXT NOT NULL,
-        retired INTEGER NOT NULL DEFAULT 0
-      );
-      -- Blob references and local availability.
-      CREATE TABLE IF NOT EXISTS blobs (
-        hash TEXT NOT NULL,
-        block_id TEXT NOT NULL,
-        size INTEGER NOT NULL,
-        mime TEXT,
-        name TEXT,
-        available INTEGER NOT NULL DEFAULT 0
-      );
-      CREATE INDEX IF NOT EXISTS idx_blobs_hash ON blobs (hash);
-      -- Verified segments accepted by the position tracker.
-      CREATE TABLE IF NOT EXISTS segments (
-        stream_id TEXT NOT NULL,
-        segment_id TEXT NOT NULL,
-        first_seq INTEGER NOT NULL,
-        last_seq INTEGER NOT NULL,
-        file_hash TEXT NOT NULL,
-        sealed INTEGER NOT NULL DEFAULT 0,
-        covered_bytes INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (stream_id, segment_id)
-      );
-      -- Cached remote verification positions (openspec/reference/sync-transactions-v3.md §10):
-      -- the ONLY rows that are
-      -- knowledge rather than pure derivation, and whose loss is accepted.
-      -- The head is stored as its verified content identity (never a raw
-      -- file digest).
-      CREATE TABLE IF NOT EXISTS streams (
-        stream_id TEXT PRIMARY KEY,
-        last_verified_seq INTEGER NOT NULL,
-        segment_id TEXT NOT NULL,
-        first_seq INTEGER NOT NULL,
-        content_hash TEXT NOT NULL,
-        covered_bytes INTEGER NOT NULL DEFAULT 0,
-        is_active INTEGER NOT NULL DEFAULT 0,
-        suspended INTEGER NOT NULL DEFAULT 0
-      );
-      -- View-scoped placements: (viewId, blockId) contexts (decisions-rationale.md §Block-centric vault and stable identities).
-      CREATE TABLE IF NOT EXISTS view_placements (
-        view_id TEXT NOT NULL,
-        block_id TEXT NOT NULL,
-        data_json TEXT NOT NULL,
-        PRIMARY KEY (view_id, block_id)
-      );
-      -- The NORMALIZED compact merge-state cache (warm restart,
-      -- openspec/reference/sync-transactions-v3.md §11):
-      -- independent rows — one per block, one per applied-transaction
-      -- summary, plus a schemas meta row — so an incremental apply rewrites
-      -- only the rows it touched instead of the whole history. Every row is
-      -- hash-verified on read. Fully rebuildable: missing/corrupt rows mean
-      -- full materialization.
-      CREATE TABLE IF NOT EXISTS merge_state_meta (
-        id INTEGER PRIMARY KEY CHECK (id = 1),
-        format_version INTEGER NOT NULL,
-        schemas_json TEXT NOT NULL,
-        identity_conflicts_json TEXT NOT NULL,
-        stream_heads_json TEXT NOT NULL,
-        meta_hash TEXT NOT NULL,
-        saved_at_ms INTEGER NOT NULL
-      );
-      CREATE TABLE IF NOT EXISTS merge_state_blocks (
-        block_id TEXT PRIMARY KEY,
-        row_hash TEXT NOT NULL,
-        block_json TEXT NOT NULL
-      );
-    ''');
+    for (final table in _tableShapes.values) {
+      db.execute(table.createSql);
+    }
+    for (final statement in _indexDefinitions.values) {
+      db.execute(statement);
+    }
   }
 
   // ------------------------------------------------------------- lifecycle
@@ -413,10 +452,10 @@ final class IndexStore {
       }
       // The normalized merge-state cache: only the rows of this apply.
       _db.execute(
-        'INSERT INTO merge_state_meta (id, format_version, schemas_json, identity_conflicts_json, stream_heads_json, meta_hash, saved_at_ms) VALUES (1, ?, ?, COALESCE((SELECT identity_conflicts_json FROM merge_state_meta WHERE id = 1), \'{}\'), ?, ?, ?) '
+        'INSERT INTO merge_state_meta (id, development_marker, schemas_json, identity_conflicts_json, stream_heads_json, meta_hash, saved_at_ms) VALUES (1, ?, ?, COALESCE((SELECT identity_conflicts_json FROM merge_state_meta WHERE id = 1), \'{}\'), ?, ?, ?) '
         'ON CONFLICT(id) DO UPDATE SET schemas_json = excluded.schemas_json, stream_heads_json = excluded.stream_heads_json, meta_hash = excluded.meta_hash, saved_at_ms = excluded.saved_at_ms',
         [
-          MergeStateCodec.formatVersion,
+          MergeStateCodec.formatMarker,
           cache.schemasJson,
           _encodeJson(cache.streamHeads),
           _cacheMetaHash(cache.schemasJson, cache.identityConflictsJson ?? '{}', _encodeJson(cache.streamHeads)),
@@ -477,9 +516,9 @@ final class IndexStore {
     _db.execute('DELETE FROM merge_state_blocks');
     _db.execute('DELETE FROM merge_state_meta');
     _db.execute(
-      'INSERT INTO merge_state_meta (id, format_version, schemas_json, identity_conflicts_json, stream_heads_json, meta_hash, saved_at_ms) VALUES (1, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO merge_state_meta (id, development_marker, schemas_json, identity_conflicts_json, stream_heads_json, meta_hash, saved_at_ms) VALUES (1, ?, ?, ?, ?, ?, ?)',
       [
-        MergeStateCodec.formatVersion,
+        MergeStateCodec.formatMarker,
         cache.schemasJson,
         cache.identityConflictsJson,
         _encodeJson(cache.streamHeads),
@@ -502,12 +541,12 @@ final class IndexStore {
   /// version BEFORE the caller decodes anything; a mismatch means "no cache"
   /// (the caller clears the rows and fully materializes).
   MergeStateCacheRows? mergeStateCacheRows() {
-    final meta = _db.select('SELECT format_version, schemas_json, identity_conflicts_json, stream_heads_json, meta_hash FROM merge_state_meta WHERE id = 1');
+    final meta = _db.select('SELECT development_marker, schemas_json, identity_conflicts_json, stream_heads_json, meta_hash FROM merge_state_meta WHERE id = 1');
     if (meta.isEmpty) {
       return null;
     }
     final metaRow = meta.first;
-    if (metaRow['format_version'] != MergeStateCodec.formatVersion) {
+    if (metaRow['development_marker'] != MergeStateCodec.formatMarker) {
       return null;
     }
     if (metaRow['meta_hash'] != _cacheMetaHash(metaRow['schemas_json'] as String, metaRow['identity_conflicts_json'] as String, metaRow['stream_heads_json'] as String)) {

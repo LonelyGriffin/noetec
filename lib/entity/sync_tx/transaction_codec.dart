@@ -3,8 +3,8 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Strict reader and deterministic writer for sync v3 transaction envelopes
-// (openspec/reference/sync-transactions-v3.md §2–§3). The codec delegates to the
+// Strict reader and deterministic writer for sync transaction envelopes
+// (openspec/reference/sync-transactions.md §2–§3). The codec delegates to the
 // shared strict JSON primitives so signing inputs and stored payloads use one
 // escaping profile and one number model. Unknown optional
 // members are retained verbatim; unknown required semantics (change kinds,
@@ -25,7 +25,7 @@ class SyncTransactionCodec {
   /// signing inputs and storage. The canonical writer already enforces safe
   /// integers and the JSON subset.
   List<int> encode(SyncTransaction transaction) =>
-      canonicalJson.encode(OrderedJsonObject.of(transaction.toJson(), firstKeys: const ['format', 'version', 'stream', 'seq', 'txId', 'hlc', 'parents', 'changes']));
+      canonicalJson.encode(OrderedJsonObject.of(transaction.toJson(), firstKeys: const ['format', 'v', 'stream', 'seq', 'txId', 'hlc', 'parents', 'changes']));
 
   /// Parses and validates one transaction (§3). Rejects malformed identities,
   /// type-confused known members, duplicate change targets, and unknown
@@ -45,9 +45,8 @@ class SyncTransactionCodec {
     if (root['format'] != SyncTransaction.formatName) {
       throw TransactionFormatException('missing or unknown "format" member (expected "${SyncTransaction.formatName}")');
     }
-    final version = root['version'];
-    if (version is! int || version != SyncTransaction.formatVersion) {
-      throw TransactionFormatException('missing or unsupported "version" member (expected integer ${SyncTransaction.formatVersion})');
+    if (root['v'] != SyncTransaction.formatMarker) {
+      throw TransactionFormatException('missing or unsupported "v" member (expected "dev")');
     }
 
     final stream = root['stream'];
@@ -124,7 +123,7 @@ class SyncTransactionCodec {
       }
     }
 
-    const knownMembers = {'format', 'version', 'stream', 'seq', 'txId', 'hlc', 'parents', 'changes'};
+    const knownMembers = {'format', 'v', 'stream', 'seq', 'txId', 'hlc', 'parents', 'changes'};
     final extension = <String, Object?>{};
     for (final entry in root.entries) {
       if (!knownMembers.contains(entry.key)) {

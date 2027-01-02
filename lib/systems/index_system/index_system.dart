@@ -17,12 +17,12 @@ import 'package:noetec/systems/index_system/index_models.dart';
 import 'package:noetec/systems/index_system/index_store.dart';
 import 'package:noetec/systems/index_system/index_worker.dart';
 import 'package:noetec/systems/storage_engine/storage_ports.dart';
-import 'package:noetec/systems/stream_v3_system/segment_codec.dart';
-import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
+import 'package:noetec/systems/stream_system/segment_codec.dart';
+import 'package:noetec/systems/stream_system/segment_owner_writer.dart';
 
-import 'package:noetec/systems/sync_v3_system/merge_state.dart';
-import 'package:noetec/systems/sync_v3_system/sync_area_watcher.dart';
-import 'package:noetec/systems/sync_v3_system/sync_discovery.dart';
+import 'package:noetec/systems/sync_system/merge_state.dart';
+import 'package:noetec/systems/sync_system/sync_area_watcher.dart';
+import 'package:noetec/systems/sync_system/sync_discovery.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
 import 'package:path/path.dart' as p;
 
@@ -67,7 +67,7 @@ class IndexSystem implements StorageIndex {
   final Logger _log = Logger('IndexSystem');
 
   /// The in-flight (or last completed) bind. Consumers that must not touch
-  /// the vault's storage before the index is open (the sync v3 runtime) await
+  /// the vault's storage before the index is open (the sync runtime) await
   /// this; it completes when the current bind attempt finishes, whether it
   /// succeeded or not.
   @override
@@ -374,7 +374,7 @@ class IndexSystem implements StorageIndex {
   /// the tree (decisions-rationale.md §Block-centric vault and stable identities).
   Future<List<Occurrence>> occurrencesOf(String blockId) => _run(IndexOccurrencesCommand(blockId));
 
-  /// The cached remote verification positions (openspec/reference/sync-transactions-v3.md §10).
+  /// The cached remote verification positions (openspec/reference/sync-transactions.md §10).
   @override
   Future<List<IndexStreamPosition>> positions() => _run(const IndexPositionsCommand());
 
@@ -397,7 +397,7 @@ class IndexSystem implements StorageIndex {
     }
   }
 
-  /// Replaces the cached remote verification positions (openspec/reference/sync-transactions-v3.md §10): the pipeline
+  /// Replaces the cached remote verification positions (openspec/reference/sync-transactions.md §10): the pipeline
   /// advanced them during a live sync round and the cache survives restarts,
   /// so stale deliveries can never roll accepted state back.
   @override

@@ -11,7 +11,7 @@ import 'package:noetec/entity/page/schema/blob_reference.dart';
 /// their type and never degrade to plain text.
 ///
 /// [fields] holds every member except `type` and is preserved verbatim for
-/// inline types this version does not interpret.
+/// inline types the current development contract does not interpret.
 class InlineValue {
   InlineValue(this.type, [Map<String, Object?>? fields]) : fields = Map.unmodifiable(fields ?? const {}) {
     if (type.isEmpty) {
@@ -36,7 +36,7 @@ class InlineValue {
   factory InlineValue.ref(String target) => InlineValue('ref', {'target': target});
 
   /// Blob-backed media: a typed reference to one content-addressed object
-  /// (openspec/reference/content-addressed-blobs-v1.md). Media keeps its `blob`
+  /// (openspec/reference/content-addressed-blobs.md). Media keeps its `blob`
   /// type and never degrades to plain text; authorship of the reference is
   /// bound by the signed transaction that carries it, not by the hash.
   /// [extra] may add unknown members but MUST NOT redeclare a reference

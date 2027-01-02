@@ -10,27 +10,36 @@ import 'package:cryptography/cryptography.dart';
 
 /// Encodes [bytes] as base64url (RFC 4648 §5) **without** `=` padding.
 ///
-/// openspec/reference/sync-security-v3.md §2: public keys and signatures are
+/// openspec/reference/sync-security.md §2: public keys and signatures are
 /// base64url with no padding.
 String base64UrlEncodeNoPad(List<int> bytes) => base64Url.encode(Uint8List.fromList(bytes)).replaceAll('=', '');
 
-/// Decodes a base64 or base64url encoded value to bytes.
+final RegExp _base64UrlAlphabet = RegExp(r'^[A-Za-z0-9_-]*$');
+
+/// Decodes only canonical base64url (RFC 4648 §5) without padding.
 ///
 /// Accepts both base64url (RFC 4648 §5, `-`/`_`, with or without `=` padding)
 /// and standard base64 (RFC 4648 §4, `+`/`/`, `=` padding) so legacy padded
-/// values can still be read (openspec/reference/sync-security-v3.md §2). Throws
+/// values can still be read (openspec/reference/sync-security.md §2). Throws
 /// [FormatException] if the input is not valid base64.
 List<int> base64UrlDecode(String value) {
-  final normalized = value.trim().replaceAll('-', '+').replaceAll('_', '/');
+  if (!_base64UrlAlphabet.hasMatch(value) || value.length % 4 == 1) {
+    throw FormatException('expected canonical base64url without padding', value);
+  }
+  final normalized = value.replaceAll('-', '+').replaceAll('_', '/');
   final padCount = (4 - normalized.length % 4) % 4;
   final padded = normalized.padRight(normalized.length + padCount, '=');
-  return base64Decode(padded);
+  final decoded = base64Decode(padded);
+  if (base64UrlEncodeNoPad(decoded) != value) {
+    throw FormatException('non-canonical base64url encoding', value);
+  }
+  return decoded;
 }
 
 /// A derived Ed25519 identity key pair.
 ///
 /// [publicKeyBase64Url] is base64url (RFC 4648 §5, no padding) — the form
-/// required by openspec/reference/sync-security-v3.md §2. [privateKeyBase64Url] is
+/// required by openspec/reference/sync-security.md §2. [privateKeyBase64Url] is
 /// the 32-byte Ed25519 secret seed, base64url, and must be kept only in secure
 /// storage.
 final class IdentityKeyPair {
@@ -48,7 +57,7 @@ abstract interface class ICryptoService {
   /// Derives the Ed25519 identity key pair deterministically from a 32-byte
   /// entropy seed (decisions-rationale.md §Vault-scoped user keys and signed device registries).
   ///
-  /// HKDF-SHA256 (RFC 5869) with `salt = "noetec.identity.v1"` and
+  /// HKDF-SHA256 (RFC 5869) with `salt = "noetec.identity"` and
   /// `info = "noetec-identity-key"` produces the 32-byte Ed25519 seed; the
   /// public key is then base64url-encoded (no padding). The same entropy
   /// always yields the same identity key.
@@ -92,7 +101,7 @@ class CryptoServiceImpl implements ICryptoService {
     }
 
     final hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
-    final edSeed = await hkdf.deriveKey(secretKey: SecretKey(Uint8List.fromList(entropy32)), nonce: utf8.encode('noetec.identity.v1'), info: utf8.encode('noetec-identity-key'));
+    final edSeed = await hkdf.deriveKey(secretKey: SecretKey(Uint8List.fromList(entropy32)), nonce: utf8.encode('noetec.identity'), info: utf8.encode('noetec-identity-key'));
 
     final keyPair = await _algorithm.newKeyPairFromSeed(edSeed.bytes);
     final publicKeyBytes = (await keyPair.extractPublicKey()).bytes;

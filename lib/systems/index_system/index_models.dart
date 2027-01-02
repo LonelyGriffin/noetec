@@ -41,7 +41,7 @@ final class IndexBlock {
   final String? orderKey;
 
   /// The displayed placement version — the merge-state provenance of the
-  /// displayed structure (openspec/reference/sync-transactions-v3.md §7).
+  /// displayed structure (openspec/reference/sync-transactions.md §7).
   final String? placementVersion;
 
   /// The transaction that created the block (canonical ID).
@@ -105,7 +105,7 @@ final class IndexConflict {
   final String detailJson;
 }
 
-/// The permanent deletion record of one block (openspec/reference/sync-transactions-v3.md §4, §13).
+/// The permanent deletion record of one block (openspec/reference/sync-transactions.md §4, §13).
 final class IndexTombstone {
   IndexTombstone({required this.blockId, required this.deleteVersion, required this.baseJson, required this.retired});
 
@@ -115,7 +115,7 @@ final class IndexTombstone {
   final bool retired;
 }
 
-/// One blob reference with its local availability (content-addressed-blobs-v1
+/// One blob reference with its local availability (content-addressed-blobs
 /// §5: a missing object is a waiting state, never an error).
 final class IndexBlob {
   IndexBlob({required this.hash, required this.blockId, required this.size, required this.mime, required this.name, required this.available});
@@ -155,7 +155,7 @@ final class IndexSegment {
   final int coveredBytes;
 }
 
-/// A cached remote verification position (openspec/reference/sync-transactions-v3.md §10). Losing these rows with the
+/// A cached remote verification position (openspec/reference/sync-transactions.md §10). Losing these rows with the
 /// index is the accepted rollback risk; the owner's own writer state lives
 /// in `.noetec/state.sqlite` and is never stored here. The head is stored as
 /// its verified content identity — never a raw file digest.

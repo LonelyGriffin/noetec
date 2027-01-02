@@ -33,10 +33,12 @@ void main() {
     test('derives the Ed25519 seed via HKDF-SHA256 (ADR-0010 vault-scoped user keys)', () async {
       final pair = await service.deriveIdentityKeyPair(entropy32);
 
-      final expectedSeed = hkdfSha256Reference(entropy32, utf8.encode('noetec.identity.v1'), utf8.encode('noetec-identity-key'), 32);
+      final expectedSeed = hkdfSha256Reference(entropy32, utf8.encode('noetec.identity'), utf8.encode('noetec-identity-key'), 32);
       final actualSeed = base64UrlDecode(pair.privateKeyBase64Url);
 
       expect(actualSeed, expectedSeed);
+      expect(pair.privateKeyBase64Url, 'LKhLzbznAHs6D9Yw17Hs7MOWUeepVhd-zSGlPOnq36k');
+      expect(pair.publicKeyBase64Url, 'B7LVKw2a0VED8-Yjc5J2Pk0OWSAe6o4xxTCkBny2jlM');
     });
 
     test('is deterministic: same entropy → same key pair', () async {
@@ -191,23 +193,27 @@ void main() {
       expect(base64UrlDecode(encoded), bytes);
     });
 
-    test('decodes a legacy padded standard-base64 value', () {
-      // 32 bytes → standard base64 with one '=' pad char.
+    test('rejects padded and standard-base64 compatibility forms', () {
       final bytes = List<int>.generate(32, (i) => i + 1);
-      final legacy = base64Encode(Uint8List.fromList(bytes));
-      expect(legacy.contains('='), isTrue);
-      expect(base64UrlDecode(legacy), bytes);
+      final padded = base64Encode(Uint8List.fromList(bytes));
+      expect(padded.contains('='), isTrue);
+      expect(() => base64UrlDecode(padded), throwsFormatException);
+      expect(() => base64UrlDecode('${base64UrlEncodeNoPad(bytes)}='), throwsFormatException);
+
+      final alphabetBytes = <int>[0xFB, 0xFF, 0xFF, 0xFE, 0xFF, 0xFF];
+      final standard = base64Encode(alphabetBytes);
+      expect(standard.contains('+'), isTrue);
+      expect(() => base64UrlDecode(standard), throwsFormatException);
+      expect(base64UrlDecode(base64UrlEncodeNoPad(alphabetBytes)), alphabetBytes);
     });
 
-    test('decodes legacy base64 using + / alphabet', () {
-      // 0xFB 0xFF 0xFF … encodes to '+//…' in standard base64 and '-__…' in
-      // base64url. Both must decode to the same bytes.
-      final bytes = <int>[0xFB, 0xFF, 0xFF, 0xFE, 0xFF, 0xFF];
-      final legacy = base64Encode(bytes);
-      final url = base64UrlEncodeNoPad(bytes);
-      expect(legacy.contains('+'), isTrue);
-      expect(base64UrlDecode(legacy), bytes);
-      expect(base64UrlDecode(url), bytes);
+    test('rejects whitespace, invalid length, and noncanonical trailing bits', () {
+      final encoded = base64UrlEncodeNoPad(<int>[0xFB, 0xFF, 0xFF]);
+      expect(() => base64UrlDecode(' $encoded'), throwsFormatException);
+      expect(() => base64UrlDecode('$encoded\n'), throwsFormatException);
+      expect(() => base64UrlDecode('A'), throwsFormatException);
+      expect(() => base64UrlDecode('Zh'), throwsFormatException, reason: 'the second character changes the unused trailing bits');
+      expect(base64UrlDecode('Zg'), <int>[0x66]);
     });
   });
 

@@ -16,7 +16,7 @@ import 'package:noetec/systems/index_system/index_system.dart';
 import 'package:noetec/systems/page_system/page_catalog_service.dart';
 import 'package:noetec/systems/page_system/page_rename_controller.dart';
 import 'package:noetec/systems/page_system/page_system.dart';
-import 'package:noetec/systems/sync_v3_system/vault_runtime_adapter.dart';
+import 'package:noetec/systems/sync_system/vault_runtime_adapter.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
 import 'package:noetec/view/widgets/content_panel/pages_panel.dart';
 

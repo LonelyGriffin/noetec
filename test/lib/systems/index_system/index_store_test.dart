@@ -267,6 +267,67 @@ void main() {
     }
   });
 
+  test('same-zero malformed tables and indexes rebuild without touching irreplaceable state', () {
+    final tempDir = Directory.systemTemp.createTempSync('noetec-index-shape-');
+    final vault = p.join(tempDir.path, 'vault');
+    final dbPath = p.join(vault, '.noetec', 'cache', 'index.sqlite');
+    final writerPath = p.join(vault, '.noetec', 'state.sqlite');
+    final branchPath = p.join(vault, '.noetec', 'unsaved-branch.bin');
+    final journalPath = p.join(vault, '.sync', 'streams', 'owner--device', 'seg-1.active.jsonl');
+    try {
+      for (final path in [writerPath, branchPath, journalPath]) {
+        File(path).createSync(recursive: true);
+      }
+      File(writerPath).writeAsStringSync('irreplaceable writer bytes');
+      File(branchPath).writeAsStringSync('unsaved branch bytes');
+      File(journalPath).writeAsStringSync('signed journal bytes');
+
+      final mutations = <void Function(Database)>[
+        (db) => db.execute('DROP TABLE block_text'),
+        (db) {
+          db.execute('DROP TABLE blocks');
+          db.execute('''
+            CREATE TABLE blocks (
+              block_id TEXT PRIMARY KEY,
+              type TEXT NOT NULL,
+              page_id TEXT,
+              parent_id TEXT,
+              order_key TEXT,
+              placement_version TEXT,
+              created_tx TEXT NOT NULL,
+              retired INTEGER NOT NULL,
+              identity_conflicted INTEGER NOT NULL DEFAULT 0
+            )
+          ''');
+        },
+        (db) {
+          db.execute('DROP INDEX idx_blocks_page');
+          db.execute('CREATE INDEX idx_blocks_page ON blocks (type)');
+        },
+      ];
+
+      for (final mutate in mutations) {
+        IndexStore.open(dbPath).close();
+        final db = sqlite3.open(dbPath);
+        expect(db.select('PRAGMA user_version;').first.columnAt(0), 0);
+        mutate(db);
+        db.close();
+
+        expect(() => IndexStore.open(dbPath), throwsA(isA<IndexUnusableException>()));
+        IndexStore.deleteIndexFiles(dbPath);
+        expect(File(writerPath).readAsStringSync(), 'irreplaceable writer bytes');
+        expect(File(branchPath).readAsStringSync(), 'unsaved branch bytes');
+        expect(File(journalPath).readAsStringSync(), 'signed journal bytes');
+
+        final rebuilt = IndexStore.open(dbPath);
+        expect(rebuilt.blockCount, 0);
+        rebuilt.close();
+      }
+    } finally {
+      tempDir.deleteSync(recursive: true);
+    }
+  });
+
   test('a tampered cache meta row fails its integrity check', () {
     final tempDir = Directory.systemTemp.createTempSync('noetec-index-store-');
     final dbPath = p.join(tempDir.path, 'index.sqlite');

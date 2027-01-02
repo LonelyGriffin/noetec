@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Shared fixtures for sync v3 integration tests: real two-folder vault pairs
+// Shared fixtures for sync integration tests: real two-folder vault pairs
 // with signed registries, real published segment files, and pipelines talking
 // through FileSyncTransport — the scenarios exercise actual bytes on disk,
 // not in-memory fakes.
@@ -18,10 +18,10 @@ import 'package:noetec/service/canonical_json.dart';
 import 'package:noetec/service/crypto_service.dart';
 import 'package:noetec/systems/registry_system/registry_models.dart';
 import 'package:noetec/systems/registry_system/registry_signing.dart';
-import 'package:noetec/systems/stream_v3_system/segment_file_publisher.dart';
-import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
-import 'package:noetec/systems/sync_v3_system/sync_authorization.dart';
-import 'package:noetec/systems/sync_v3_system/sync_discovery.dart';
+import 'package:noetec/systems/stream_system/segment_file_publisher.dart';
+import 'package:noetec/systems/stream_system/segment_owner_writer.dart';
+import 'package:noetec/systems/sync_system/sync_authorization.dart';
+import 'package:noetec/systems/sync_system/sync_discovery.dart';
 import 'package:path/path.dart' as p;
 
 final crypto = CryptoServiceImpl();
@@ -95,7 +95,6 @@ Future<({List<int> usersJson, Map<String, List<int>> deviceJsons, ({String publi
     ...devices,
   ];
   final users = UserRegistry(
-    version: 2,
     revision: hlc(revisionMs),
     parent: null,
     ownerUserId: userA,
@@ -115,7 +114,7 @@ Future<({List<int> usersJson, Map<String, List<int>> deviceJsons, ({String publi
     signature: '',
   );
   final signedUsers = await registrySigning.signUserRegistry(users, ownerPrivateKey: ownerKeys.privateKeyBase64Url);
-  final deviceRegistry = DeviceRegistry(version: 2, revision: hlc(revisionMs), parent: null, userId: userA, devices: allDevices, signature: '');
+  final deviceRegistry = DeviceRegistry(revision: hlc(revisionMs), parent: null, userId: userA, devices: allDevices, signature: '');
   final signedDevices = await registrySigning.signDeviceRegistry(deviceRegistry, userPrivateKey: ownerKeys.privateKeyBase64Url);
   return (usersJson: canonicalJson.encode(signedUsers.toWireMap()), deviceJsons: {userA: canonicalJson.encode(signedDevices.toWireMap())}, ownerKeys: ownerKeys);
 }

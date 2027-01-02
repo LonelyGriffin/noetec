@@ -18,11 +18,11 @@ import 'package:noetec/service/canonical_json.dart';
 import 'package:noetec/systems/index_system/index_models.dart';
 import 'package:noetec/systems/index_system/index_store.dart';
 import 'package:noetec/systems/index_system/merge_state_indexer.dart';
-import 'package:noetec/systems/stream_v3_system/segment_codec.dart';
-import 'package:noetec/systems/stream_v3_system/stream_positions.dart';
-import 'package:noetec/systems/sync_v3_system/merge_state.dart';
-import 'package:noetec/systems/sync_v3_system/merge_state_codec.dart';
-import 'package:noetec/systems/sync_v3_system/sync_rebuild.dart';
+import 'package:noetec/systems/stream_system/segment_codec.dart';
+import 'package:noetec/systems/stream_system/stream_positions.dart';
+import 'package:noetec/systems/sync_system/merge_state.dart';
+import 'package:noetec/systems/sync_system/merge_state_codec.dart';
+import 'package:noetec/systems/sync_system/sync_rebuild.dart';
 
 /// One command sent to the index worker. Every payload is plain data
 /// (sendable across isolates).
@@ -92,7 +92,7 @@ final class IndexLoadMergeStateCacheCommand extends IndexWorkerCommand {
 /// seq 1). Runs the rebuilder on the worker isolate, restores cached remote
 /// positions from the index first, and persists the advanced positions back
 /// — the position cache only ever moves together with a successful merge
-/// (openspec/reference/sync-transactions-v3.md §10).
+/// (openspec/reference/sync-transactions.md §10).
 final class IndexRebuildFromJournalCommand extends IndexWorkerCommand {
   IndexRebuildFromJournalCommand({required this.segmentsByStream, this.availableBlobs = const {}});
 
@@ -396,7 +396,7 @@ final class IndexWorkerHandler {
   IndexRebuildSummary _rebuildFromJournal(Map<StreamId, List<VerifiedSegment>> segmentsByStream, Set<String> availableBlobs) {
     final store = _require;
 
-    // Restore the cached remote verification positions (openspec/reference/sync-transactions-v3.md §10): they are the
+    // Restore the cached remote verification positions (openspec/reference/sync-transactions.md §10): they are the
     // rollback-protection knowledge, so a content rebuild preserves them.
     // After an index deletion they are simply absent — the accepted risk:
     // the device may then accept an older correctly signed history.

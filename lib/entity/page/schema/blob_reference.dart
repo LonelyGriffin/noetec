@@ -4,7 +4,7 @@
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
 // Typed reference to a content-addressed blob object
-// (openspec/reference/content-addressed-blobs-v1.md §1, §3). The reference is
+// (openspec/reference/content-addressed-blobs.md §1, §3). The reference is
 // part of the shared block/inline schema, so materialized pages and sync
 // payloads carry the same shape. The logical identity is the ordered
 // pair (algorithm, hash); original filename, MIME, and every other
@@ -18,12 +18,16 @@ bool isSha256Hex(String value) => RegExp(r'^[0-9a-f]{64}$').hasMatch(value);
 
 /// One typed blob reference: `algorithm`, `hash`, and `size` are required;
 /// `mime` and `name` are descriptive and untrusted until the application
-/// applies its own preview/security rules (content-addressed-blobs-v1 §3).
+/// applies its own preview/security rules (content-addressed-blobs §3).
 final class BlobReference {
   BlobReference({required this.algorithm, required this.hash, required this.size, this.mime, this.name, Map<String, Object?> unknownMembers = const {}})
     : unknownMembers = Map.unmodifiable(unknownMembers) {
     if (algorithm != 'sha256') {
-      throw ArgumentError.value(algorithm, 'algorithm', 'unsupported algorithm: version 1 is sha256-only and readers MUST NOT infer one from hash length (§7)');
+      throw ArgumentError.value(
+        algorithm,
+        'algorithm',
+        'unsupported algorithm: the current development contract is sha256-only and readers MUST NOT infer one from hash length (§7)',
+      );
     }
     if (!isSha256Hex(hash)) {
       throw ArgumentError.value(hash, 'hash', 'must be the full 64-character lowercase hexadecimal SHA-256 digest of the exact object bytes (§1)');
@@ -79,10 +83,10 @@ final class BlobReference {
   /// must not reuse them.
   static const Set<String> knownMembers = {'algorithm', 'hash', 'size', 'mime', 'name'};
 
-  /// The only algorithm of version 1.
+  /// The only algorithm in the current development contract.
   static const String sha256Algorithm = 'sha256';
 
-  /// Content hash algorithm; version 1 is `sha256` only.
+  /// Content hash algorithm; the current development contract is `sha256` only.
   final String algorithm;
 
   /// Full 64-character lowercase hexadecimal digest of the exact object bytes.

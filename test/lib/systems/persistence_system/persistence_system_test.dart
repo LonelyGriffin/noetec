@@ -18,11 +18,11 @@ import 'package:noetec/entity/sync_tx/transaction.dart';
 import 'package:noetec/entity/sync_tx/transaction_codec.dart';
 import 'package:noetec/entity/user/user_identity.dart';
 import 'package:noetec/service/crypto_service.dart';
+import 'package:noetec/systems/persistence_system/branch_wal_record.dart';
 import 'package:noetec/systems/persistence_system/persistence_system.dart';
-import 'package:noetec/systems/persistence_system/v3/branch_wal_record.dart';
-import 'package:noetec/systems/stream_v3_system/segment_file_publisher.dart';
-import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
-import 'package:noetec/systems/sync_v3_system/save_transaction_builder.dart';
+import 'package:noetec/systems/stream_system/segment_file_publisher.dart';
+import 'package:noetec/systems/stream_system/segment_owner_writer.dart';
+import 'package:noetec/systems/sync_system/save_transaction_builder.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../helpers/vault_runtime_harness.dart';

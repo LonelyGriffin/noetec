@@ -20,7 +20,7 @@ import 'package:noetec/systems/page_system/page_rename_controller.dart';
 import 'package:noetec/systems/page_system/page_system.dart';
 import 'package:noetec/systems/persistence_system/persistence_system.dart';
 import 'package:noetec/systems/registry_system/registry_service.dart';
-import 'package:noetec/systems/sync_v3_system/vault_runtime_adapter.dart';
+import 'package:noetec/systems/sync_system/vault_runtime_adapter.dart';
 import 'package:noetec/systems/user_device_system/user_device_controller.dart';
 import 'package:noetec/systems/user_input_system/user_input_service.dart';
 import 'package:noetec/systems/vault/recent_vaults_store.dart';
@@ -40,7 +40,7 @@ Future<void> configureDI({IFileSystemService? fileSystem, ISettingsService? sett
   getIt.registerSingleton<IUserService>(UserServiceImpl(getIt<IFileSystemService>(), getIt<IIdService>(), getIt<ICryptoService>(), getIt<ISecureKeyStore>()));
   getIt.registerSingleton<ITrustStore>(TrustStoreImpl(getIt<IFileSystemService>()));
   getIt.registerSingleton<IRecentVaultsStore>(RecentVaultsStore(getIt<ISettingsService>()));
-  // Vault creation establishes the owner (openspec/reference/sync-security-v3.md §3.1); the
+  // Vault creation establishes the owner (openspec/reference/sync-security.md §3.1); the
   // bootstrap callback is mandatory. The wiring is a lazy closure — injecting
   // IOnboardingService into VaultSystem would create a dependency cycle
   // (onboarding already depends on VaultSystem) — resolved only when a vault
@@ -110,7 +110,7 @@ Future<void> configureDI({IFileSystemService? fileSystem, ISettingsService? sett
     ),
     dispose: (controller) => controller.dispose(),
   );
-  // The sync v3 vault runtime (openspec/reference/sync-transactions-v3.md §12): writer state,
+  // The sync vault runtime (openspec/reference/sync-transactions.md §12): writer state,
   // journal publication, save pipeline, sync rounds, page materialization,
   // and conflict surfaces. It binds after onboarding.
   getIt.registerSingleton<VaultRuntimeAdapter>(

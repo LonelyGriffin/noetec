@@ -7,8 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:noetec/entity/page/schema/materialized_page.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
 import 'package:noetec/systems/storage_engine/page_materializer.dart';
-import 'package:noetec/systems/sync_v3_system/merge_engine.dart';
-import 'package:noetec/systems/sync_v3_system/merge_state.dart';
+import 'package:noetec/systems/sync_system/merge_engine.dart';
+import 'package:noetec/systems/sync_system/merge_state.dart';
 
 import '../../../helpers/journal_test_vault.dart';
 

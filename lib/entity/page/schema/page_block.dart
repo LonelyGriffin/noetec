@@ -15,7 +15,7 @@ import 'package:noetec/entity/page/schema/inline_value.dart';
 /// order of blocks inside the owning [MaterializedPage].
 ///
 /// View-specific placement (e.g. a board position scoped to a view) and any
-/// other member this version does not interpret live in [extension] as typed
+/// other member the current development contract does not interpret live in [extension] as typed
 /// JSON and are preserved verbatim through a read/write cycle.
 class PageBlock {
   /// Members owned by the block schema; [extension] must not use these keys.

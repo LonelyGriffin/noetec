@@ -12,7 +12,7 @@ void main() {
 
       final json = identity.toJson();
 
-      // openspec/reference/sync-security-v3.md §2: a device has a deviceId and metadata only;
+      // openspec/reference/sync-security.md §2: a device has a deviceId and metadata only;
       // devices do not have independent authorization keys, so the serialized
       // form carries no public_key member.
       expect(json.keys.toSet(), {'uuid', 'name', 'created_at', 'last_hlc'});
@@ -33,7 +33,7 @@ void main() {
         'public_key': 'legacy-device-key-base64',
       };
 
-      // sync-security-v3 preamble + §2: this format accepts no earlier
+      // sync-security preamble + §2: this format accepts no earlier
       // Devices have metadata only and no independent key material.
       // and must be rejected, not silently accepted.
       expect(() => DeviceIdentity.fromJson(legacy), throwsA(isA<FormatException>()));

@@ -10,7 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:integration_test/integration_test.dart';
-import 'package:noetec/systems/sync_v3_system/vault_runtime_adapter.dart';
+import 'package:noetec/systems/sync_system/vault_runtime_adapter.dart';
 import 'package:noetec/systems/user_device_system/user_device_controller.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
 import 'package:path/path.dart' as p;
@@ -23,7 +23,7 @@ import 'helpers/vault_flows.dart';
 import 'helpers/widget_finders.dart';
 
 /// User-facing identity and device behavior that is independent of the storage
-/// format. The normative target is `openspec/reference/sync-security-v3.md`.
+/// format. The normative target is `openspec/reference/sync-security.md`.
 String mutatePayloadField(String payload, String field) {
   final json = jsonDecode(utf8.decode(base64Url.decode(base64Url.normalize(payload)))) as Map<String, dynamic>;
   final value = json[field] as String;

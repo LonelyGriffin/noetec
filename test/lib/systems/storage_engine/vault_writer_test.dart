@@ -17,15 +17,15 @@ import 'package:noetec/service/crypto_service.dart';
 import 'package:noetec/service/id_service.dart';
 import 'package:noetec/systems/index_system/index_models.dart';
 import 'package:noetec/systems/index_system/index_system.dart';
-import 'package:noetec/systems/persistence_system/v3/writer_state_store.dart';
+import 'package:noetec/systems/persistence_system/writer_state_store.dart';
 import 'package:noetec/systems/registry_system/registry_models.dart';
 import 'package:noetec/systems/registry_system/registry_service_port.dart';
 import 'package:noetec/systems/storage_engine/storage_ports.dart';
 import 'package:noetec/systems/storage_engine/vault_writer.dart';
-import 'package:noetec/systems/stream_v3_system/segment_file_publisher.dart';
-import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
-import 'package:noetec/systems/sync_v3_system/merge_state.dart';
-import 'package:noetec/systems/sync_v3_system/sync_area_watcher.dart';
+import 'package:noetec/systems/stream_system/segment_file_publisher.dart';
+import 'package:noetec/systems/stream_system/segment_owner_writer.dart';
+import 'package:noetec/systems/sync_system/merge_state.dart';
+import 'package:noetec/systems/sync_system/sync_area_watcher.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../helpers/journal_test_vault.dart';
@@ -131,7 +131,6 @@ final class _AddDeviceRegistry implements IRegistryService {
       throw StateError('injected addDevice failure');
     }
     return const DeviceRegistry(
-      version: 2,
       revision: Hlc(physicalMs: 1700000000200, counter: 0, deviceId: 'a1b2c3d4'),
       parent: null,
       userId: userA,

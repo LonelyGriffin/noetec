@@ -8,15 +8,15 @@ import 'dart:io';
 import 'package:logging/logging.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/service/crypto_service.dart';
-import 'package:noetec/systems/persistence_system/v3/writer_state_store.dart';
-import 'package:noetec/systems/stream_v3_system/segment_codec.dart';
-import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
-import 'package:noetec/systems/sync_v3_system/outbox_segment_publisher.dart';
-import 'package:noetec/systems/sync_v3_system/sync_discovery.dart';
+import 'package:noetec/systems/persistence_system/writer_state_store.dart';
+import 'package:noetec/systems/stream_system/segment_codec.dart';
+import 'package:noetec/systems/stream_system/segment_owner_writer.dart';
+import 'package:noetec/systems/sync_system/outbox_segment_publisher.dart';
+import 'package:noetec/systems/sync_system/sync_discovery.dart';
 import 'package:path/path.dart' as p;
 
 /// Local segment rotation and interrupted-rotation recovery (decisions-rationale.md §Journal-only storage and modular monolith,
-/// openspec/reference/sync-transactions-v3.md §8–§9). Rotation is local performance policy,
+/// openspec/reference/sync-transactions.md §8–§9). Rotation is local performance policy,
 /// never part of the sync wire contract.
 final class VaultSegmentRotator {
   VaultSegmentRotator({

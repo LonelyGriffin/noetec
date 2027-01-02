@@ -27,6 +27,24 @@ Semantic versioning, `MAJOR.MINOR.PATCH`, from `version:` in `pubspec.yaml`:
 
 Pre-alpha versions are `0.x.y` — anything may change at any time.
 
+### Internal formats before the first RC
+
+Application package semver is distinct from internal protocol and format markers.
+Before the first release candidate, internal formats change in place without
+numeric component versions, migration, downgrade, or legacy fallback. Required
+JSON envelopes use exactly `"v": "dev"`; new writer/index SQLite databases use
+fixed `PRAGMA user_version = 0` with complete structural validation. Existing
+incompatible development data is invalid or unsupported, not a supported legacy
+release. Never delete irreplaceable writer state automatically.
+
+Merge-semantic changes explicitly invalidate affected development caches and
+verify cold/warm equivalence after the tested index deletion/rebuild path.
+Identical declarations and `v: dev` are not cross-build semantic proof.
+
+Release format markers, compatibility, migration, downgrade policy, and detailed
+transition protocols require a separate owner decision before RC. Do not infer
+them from package semver or add them as part of routine development changes.
+
 ## Steps
 
 A release is a small PR on the release branch plus a tag and a GitHub Release.

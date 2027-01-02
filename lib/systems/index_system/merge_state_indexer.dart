@@ -26,7 +26,7 @@ import 'package:noetec/entity/page/schema/blob_reference.dart';
 import 'package:noetec/entity/sync_tx/transaction.dart';
 import 'package:noetec/service/canonical_json.dart';
 import 'package:noetec/systems/index_system/index_models.dart';
-import 'package:noetec/systems/sync_v3_system/merge_state.dart';
+import 'package:noetec/systems/sync_system/merge_state.dart';
 
 /// Extracts the plain searchable text of one stored rich-text content
 /// value: the `text` of every text/code/link inline value, space-joined.
@@ -183,7 +183,7 @@ final class MergeStateIndexer {
           // ignore: avoid_catching_errors
           on ArgumentError catch (_) {
             // A malformed inline that claims to be a blob is a descriptive
-            // defect (content-addressed-blobs-v1 §3), never an index error.
+            // defect (content-addressed-blobs §3), never an index error.
           }
         }
       }

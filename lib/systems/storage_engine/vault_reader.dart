@@ -9,11 +9,11 @@ import 'package:noetec/entity/page/schema/materialized_page.dart';
 import 'package:noetec/entity/sync_tx/sync_identities.dart';
 import 'package:noetec/service/crypto_service.dart';
 import 'package:noetec/systems/storage_engine/page_materializer.dart';
-import 'package:noetec/systems/stream_v3_system/segment_codec.dart';
-import 'package:noetec/systems/sync_v3_system/merge_state.dart';
-import 'package:noetec/systems/sync_v3_system/sync_authorization.dart';
-import 'package:noetec/systems/sync_v3_system/sync_discovery.dart';
-import 'package:noetec/systems/sync_v3_system/sync_rebuild.dart';
+import 'package:noetec/systems/stream_system/segment_codec.dart';
+import 'package:noetec/systems/sync_system/merge_state.dart';
+import 'package:noetec/systems/sync_system/sync_authorization.dart';
+import 'package:noetec/systems/sync_system/sync_discovery.dart';
+import 'package:noetec/systems/sync_system/sync_rebuild.dart';
 import 'package:path/path.dart' as p;
 
 final class VaultTrustAnchor {

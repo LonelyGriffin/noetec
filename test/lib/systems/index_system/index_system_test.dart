@@ -3,7 +3,7 @@
 // See the AUTHORS file for the full list of contributors.
 // AGPLv3 License: https://www.gnu.org/licenses/agpl-3.0.html
 
-// Derived-index integration checks (decisions-rationale.md §Local writer state and rebuildable index, openspec/reference/sync-transactions-v3.md §10–§11):
+// Derived-index integration checks (decisions-rationale.md §Local writer state and rebuildable index, openspec/reference/sync-transactions.md §10–§11):
 // a REAL journal of signed, verified segments rebuilds the REAL SQLite index
 // end to end — backlinks, full-text search, property queries, calendar, and
 // query/ref occurrences resolve to home blocks; cached remote verification
@@ -25,11 +25,11 @@ import 'package:noetec/systems/index_system/index_models.dart';
 import 'package:noetec/systems/index_system/index_store.dart';
 import 'package:noetec/systems/index_system/index_system.dart';
 import 'package:noetec/systems/index_system/index_worker.dart';
-import 'package:noetec/systems/persistence_system/v3/branch_wal_record.dart';
-import 'package:noetec/systems/persistence_system/v3/writer_state_store.dart';
-import 'package:noetec/systems/stream_v3_system/segment_codec.dart';
-import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
-import 'package:noetec/systems/sync_v3_system/sync_discovery.dart';
+import 'package:noetec/systems/persistence_system/branch_wal_record.dart';
+import 'package:noetec/systems/persistence_system/writer_state_store.dart';
+import 'package:noetec/systems/stream_system/segment_codec.dart';
+import 'package:noetec/systems/stream_system/segment_owner_writer.dart';
+import 'package:noetec/systems/sync_system/sync_discovery.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../helpers/test_fakes.dart';

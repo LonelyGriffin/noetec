@@ -16,14 +16,14 @@ import 'package:noetec/entity/sync_tx/transaction_codec.dart';
 import 'package:noetec/entity/user/user_identity.dart';
 import 'package:noetec/service/crypto_service.dart';
 import 'package:noetec/systems/persistence_system/persistence_system.dart';
-import 'package:noetec/systems/persistence_system/v3/writer_state_store.dart';
+import 'package:noetec/systems/persistence_system/writer_state_store.dart';
 import 'package:noetec/systems/storage_engine/vault_writer.dart';
-import 'package:noetec/systems/stream_v3_system/segment_codec.dart';
-import 'package:noetec/systems/stream_v3_system/segment_file_publisher.dart';
-import 'package:noetec/systems/stream_v3_system/segment_owner_writer.dart';
-import 'package:noetec/systems/sync_v3_system/blob_publication.dart';
-import 'package:noetec/systems/sync_v3_system/blob_store.dart';
-import 'package:noetec/systems/sync_v3_system/outbox_segment_publisher.dart';
+import 'package:noetec/systems/stream_system/segment_codec.dart';
+import 'package:noetec/systems/stream_system/segment_file_publisher.dart';
+import 'package:noetec/systems/stream_system/segment_owner_writer.dart';
+import 'package:noetec/systems/sync_system/blob_publication.dart';
+import 'package:noetec/systems/sync_system/blob_store.dart';
+import 'package:noetec/systems/sync_system/outbox_segment_publisher.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart';
 
@@ -152,7 +152,7 @@ void main() {
       expect(restarted.sync.mergeState.blocks.containsKey(blockId), isTrue);
     });
 
-    test('a v4 pending row with a missing or changed blob source fails recovery-pending before the journal until the source is restored', () async {
+    test('a current-contract pending row with a missing or changed blob source fails recovery-pending before the journal until the source is restored', () async {
       final registries = await buildRegistries();
       final vault = await createVault(tempDir, 'vault', registries.usersJson, registries.deviceJsons, registries.ownerKeys);
       deviceA = await bindA(registries: registries, vault: vault);

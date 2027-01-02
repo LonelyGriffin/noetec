@@ -8,9 +8,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:noetec/systems/page_system/page_system.dart';
+import 'package:noetec/systems/persistence_system/branch_wal_record.dart';
 import 'package:noetec/systems/persistence_system/persistence_system.dart';
-import 'package:noetec/systems/persistence_system/v3/branch_wal_record.dart';
-import 'package:noetec/systems/sync_v3_system/vault_runtime_adapter.dart';
+import 'package:noetec/systems/sync_system/vault_runtime_adapter.dart';
 import 'package:noetec/systems/vault/vault_system.dart';
 import 'package:path/path.dart' as p;
 
@@ -33,7 +33,7 @@ Future<void> pumpUntil(WidgetTester tester, bool Function() condition, {Duration
 /// Waits (bounded) for the async vault-create command to open the vault at
 /// [expectedPath] (router -> `/editor`), AND for the storage runtime to
 /// finish binding (writer state, journal rebuild, welcome page) — a
-/// "vault is open" in the sync v3 pipeline means its storage is ready.
+/// "vault is open" in the sync pipeline means its storage is ready.
 ///
 /// [expectedPath] is a native filesystem path; matching uses [p.equals] so a
 /// stale open vault (any vault) does not satisfy the wait.

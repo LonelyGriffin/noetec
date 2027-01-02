@@ -46,12 +46,12 @@ void main() {
       expect((await owner.onboarding.listInvitations()).single.status, InvitationStatus.used);
     });
 
-    test('joinFromInvitation still verifies a legacy insertion-order JSON payload signed over canonical bytes', () async {
+    test('joinFromInvitation rejects a noncanonical insertion-order payload even when its canonical signing input is valid', () async {
       final (owner, ownerResult) = await buildOnboardedHarness();
       final unsigned = <String, dynamic>{
-        'v': 2,
+        'v': 'dev',
         'vault': owner.vault.currentVault.value!.id,
-        'inv': 'legacy-inv',
+        'inv': 'foreign-inv',
         'sec': base64UrlEncodeNoPad(List<int>.generate(32, (i) => i)),
         'pn': 'Alice',
         'ou': ownerResult.owner.userId,
@@ -59,15 +59,16 @@ void main() {
       };
       final privateKey = await owner.userService.identityPrivateKeyFor(owner.vault.currentVault.value!.id, ownerResult.owner.userId);
       final signature = await CryptoServiceImpl().sign(privateKey, canonicalJson.encode(unsigned));
-      final legacyPayload = base64UrlEncodeNoPad(utf8.encode(jsonEncode({...unsigned, 'sig': signature})));
+      final noncanonical = <String, dynamic>{'sig': signature, for (final entry in unsigned.entries.toList().reversed) entry.key: entry.value};
+      final noncanonicalPayload = base64UrlEncodeNoPad(utf8.encode(jsonEncode(noncanonical)));
 
       final participant = await buildUserDeviceHarness();
-      final join = await participant.onboarding.joinFromInvitation(payload: legacyPayload, userName: 'Alice');
-
-      expect(join.identity.publicKey, isNotEmpty);
+      await expectLater(participant.onboarding.joinFromInvitation(payload: noncanonicalPayload, userName: 'Alice'), throwsArgumentError);
+      expect(participant.userService.currentIdentity, isNull);
+      expect(participant.fs.files.keys, everyElement(endsWith('device.json')));
     });
 
-    test('joinFromInvitation accepts a reordered or whitespace-padded envelope with a valid signature', () async {
+    test('joinFromInvitation rejects a reordered or whitespace-padded envelope before writing state', () async {
       final (owner, _) = await buildOnboardedHarness();
       final invitation = await owner.onboarding.createInvitation(participantName: 'Alice');
       final map = (jsonDecode(utf8.decode(base64UrlDecode(invitation.payload))) as Map<String, dynamic>);
@@ -75,8 +76,9 @@ void main() {
       final payload = base64UrlEncodeNoPad(utf8.encode('  ${jsonEncode(reordered)}\n'));
 
       final participant = await buildUserDeviceHarness();
-      final join = await participant.onboarding.joinFromInvitation(payload: payload, userName: 'Alice');
-      expect(join.identity.publicKey, isNotEmpty);
+      await expectLater(participant.onboarding.joinFromInvitation(payload: payload, userName: 'Alice'), throwsArgumentError);
+      expect(participant.userService.currentIdentity, isNull);
+      expect(participant.fs.files.keys, everyElement(endsWith('device.json')));
     });
 
     for (final field in ['pn', 'sec', 'ou', 'ok']) {
@@ -101,10 +103,47 @@ void main() {
       final (owner, _) = await buildOnboardedHarness();
       final invitation = await owner.onboarding.createInvitation(participantName: 'Alice');
       final json = utf8.decode(base64UrlDecode(invitation.payload));
-      final duplicate = json.replaceFirst('"v":2', '"v":2,"v":2');
+      final duplicate = json.replaceFirst('"v":"dev"', '"v":"dev","v":"dev"');
 
       final participant = await buildUserDeviceHarness();
       await expectLater(participant.onboarding.joinFromInvitation(payload: base64UrlEncodeNoPad(utf8.encode(duplicate)), userName: 'Alice'), throwsArgumentError);
+    });
+
+    test('numeric invitation markers are invalid without identity, trust, or registry writes', () async {
+      final (owner, _) = await buildOnboardedHarness();
+      final invitation = await owner.onboarding.createInvitation(participantName: 'Alice');
+
+      for (final marker in <Object?>[1, 2, 3, '2', null]) {
+        final map = (jsonDecode(utf8.decode(base64UrlDecode(invitation.payload))) as Map<String, dynamic>);
+        map['v'] = marker;
+        final foreign = base64UrlEncodeNoPad(canonicalJson.encode(map));
+        final participant = await buildUserDeviceHarness();
+        await expectLater(
+          participant.onboarding.joinFromInvitation(payload: foreign, userName: 'Alice'),
+          throwsArgumentError,
+          reason: 'unsupported marker: $marker',
+        );
+        expect(participant.userService.currentIdentity, isNull);
+        expect(participant.fs.files.keys, everyElement(endsWith('device.json')));
+      }
+    });
+
+    test('numeric join markers are invalid without authorization or source modification', () async {
+      final (owner, _) = await buildOnboardedHarness();
+      final invitation = await owner.onboarding.createInvitation(participantName: 'Alice');
+      final participant = await buildUserDeviceHarness();
+      final join = await participant.onboarding.joinFromInvitation(payload: invitation.payload, userName: 'Alice');
+      final usersPath = p.join(owner.vault.currentVault.value!.rootPath, '.sync', 'users.json');
+      final beforeUsers = owner.fs.files[usersPath];
+
+      for (final marker in <Object?>[1, 2, 3, '2', null]) {
+        final map = (jsonDecode(utf8.decode(base64UrlDecode(join.requestPayload))) as Map<String, dynamic>);
+        map['v'] = marker;
+        final foreign = base64UrlEncodeNoPad(canonicalJson.encode(map));
+        await expectLater(owner.onboarding.confirmInvitation(requestPayload: foreign), throwsArgumentError, reason: 'unsupported marker: $marker');
+        expect(owner.fs.files[usersPath], beforeUsers);
+        expect((await owner.onboarding.listInvitations()).single.status, InvitationStatus.pending);
+      }
     });
 
     test('tampering with the join request fails possession proof and leaves the invitation pending', () async {
